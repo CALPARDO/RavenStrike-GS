@@ -459,7 +459,7 @@ def test_health_colors_and_stale_reset(window, monkeypatch):
         0,
         (1 << kind.NAV2) | (2 << kind.ODOMETRY) | (3 << kind.GNSS),
     )
-    assert len(panel.rows) == 13 and panel.columnCount() == 4
+    assert len(panel.rows) == 24 and panel.columnCount() == 4
     camera = panel.rows["Camera"].row()
     assert panel.isRowHidden(camera)
     group = panel.categories["Perception"][0]
@@ -1164,3 +1164,51 @@ def test_field_recording_stop_health_and_playback(window, monkeypatch):
     playback.seek(-5)
     assert playback.slider.value() == 0
     playback.close()
+
+
+def test_lynx_snapshot_over_status_channel(window, monkeypatch):
+    w = window
+    monkeypatch.setattr(gs.Radio, "start", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "close", lambda self: None)
+    w.port.setCurrentText("fixture")
+    w.connect_radio()
+    w.radio.ready = True
+    status = w.codec.types["FieldStatus"]
+    data = {"b": [3609, 413, 239, 1], "c": [1, 445], "i": [13, -11, 1117],
+            "w": [0, 0, 0, 0], "v": [0, 0, 4, 0], "d": [3, 35],
+            "o": [0, 0, -1043, 0], "s": [21, 49, 21, 30],
+            "p": [0, 1, 1, 0, 1], "joy": [2], "ekf": [1]}
+    msg = status(w.codec.stamp(), "", "", "idle", "|l1:" + json.dumps(data),
+                 42, 1, False, status.FSM_BRING_UP_SYSTEM, 17414)
+    w.radio.receive(24, w.codec.encode(msg))
+    w.tick()
+    panel = w.health_panel
+    assert panel.rows["Charger"].text() == "Charging"
+    assert panel.rows["Joystick"].text() == "Error"
+    assert panel.rows["EKF monitor"].text() == "Warning"
+    assert panel.values["Power I/O"] == "On · Digital, Motor, Plug"
+    assert panel.rows["Motor driver"].text() == "Fault"
+    assert "Motor read" in panel.values["Motor driver"]
+    assert "36.09 V" in panel.values["Battery pack"]
+    assert panel.rows["E-stop"].text() == "Active"
+    assert not w.start.isEnabled()
+    panel.observed["Charger"] -= 9
+    panel.display("Radio ready", msg)
+    assert panel.rows["Charger"].text() == "Stale" and panel.values["Charger"] == "—"
+    panel.lynx_sample({"i": [True, 1, 2], "w": [None], "other": 1}, time.time_ns())
+    panel.display("Radio ready", msg)
+    assert panel.rows["IMU"].text() == "Incomplete"
+    assert panel.rows["Motor driver"].text() == "Stale"
+    panel.lynx_sample({"d": [3, None], "b": [3609, None, 239, 1]}, time.time_ns())
+    panel.display("Radio ready", msg)
+    assert panel.rows["Motor driver"].text() == "Fault"
+    assert "Motor read" in panel.values["Motor driver"]
+    assert panel.rows["Battery pack"].text() == "Incomplete"
+    assert panel.values["Battery pack"] == "36.09 V · 23.9 °C"
+    panel.display("Radio ready", None)
+    panel.display("Radio ready", msg)
+    assert panel.rows["Motor driver"].text() == "Stale"
+    assert panel.values["Battery pack"] == "—"
+    panel.reset_observations()
+    panel.display("Disconnected", None)
+    assert panel.values["Battery pack"] == "—"

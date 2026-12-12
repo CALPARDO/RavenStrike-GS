@@ -124,3 +124,9 @@ If the Windows desktop exits unexpectedly, its native fault trace, when availabl
 When simulation telemetry pauses or a job ends, the map and flowchart retain the last observed pose and state in gray. These are historical observations. Connecting to a new radio session or receiving a new job ID clears the previous run. **Stop mission** is available for an accepted field session in standby, working, returning, or paused. The GS permits another request after three seconds without confirmation. Simulation has its own **Stop simulation** control.
 
 Open **Tools → Run Tests…** for individual commissioning checks or a read-only batch. Expand any result to see what was measured. [Commissioning checks](docs/COMMISSIONING.md)
+
+### Lynx telemetry
+
+Connect the USB radio, select **Field** and open **Subsystem health → Lynx**. An updated Jetson sends an extra snapshot about every 5.5 seconds while idle. Expand the group to see charging, battery measurements, power switches, driver errors, wheel speeds, local pose, IMU, onboard computer and vendor diagnostics. Power switches show the last latched state. The GS clears expired values after eight seconds. A fresh odometry stream can coexist with a vendor EKF diagnostic error. Local yaw uses the sensor or odometry frame. The map requires a screened geographic fix.
+
+The standby profile reports the FSM while field session inputs are isolated. Start session stays unavailable. A driver fault or active E-stop requires local inspection before driving. If the link drops after a gateway restart, disconnect and reconnect the USB radio in the app.

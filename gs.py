@@ -368,7 +368,7 @@ class Window(QMainWindow):
 
         drawer = QDialog(self)
         drawer.setWindowTitle("Subsystem health")
-        drawer.resize(760, 470)
+        drawer.resize(860, 620)
         details = QVBoxLayout(drawer)
         details.setContentsMargins(16, 14, 16, 12)
         details.setSpacing(10)
@@ -1456,6 +1456,15 @@ class Window(QMainWindow):
                             msg.detail, separator, reply = msg.detail.partition("|d1:")
                             if separator and self.tests_dialog:
                                 self.tests_dialog.reply(reply)
+                            msg.detail, separator, metadata = msg.detail.partition("|l1:")
+                            if separator and len(metadata) <= 512:
+                                try:
+                                    sample = json.loads(metadata)
+                                    self.health_panel.lynx_sample(sample, stamp)
+                                    self.journal.log("lynx_telemetry", "Lynx snapshot", received=when,
+                                                     source_ns=stamp, sample=sample)
+                                except (ValueError, RecursionError):
+                                    pass
                             base, separator, metadata = msg.detail.partition("|h1:")
                             if separator:
                                 msg.detail = base
@@ -1682,7 +1691,7 @@ class Window(QMainWindow):
                 self.health_panel.values["Mission FSM"] = phase
                 if snap.fsm_state == snap.FSM_BRING_UP_SYSTEM and self.health_panel.waiting_for:
                     self.health_panel.values["Mission FSM"] += " · " + self.health_panel.waiting_for
-            watch = ("Battery", "E-stop", "Camera")
+            watch = ("Battery", "E-stop", "Camera", "Charger", "Motor driver")
             before = {name: self.health_panel.rows[name].text() for name in watch}
             self.health_panel.display(state, snap)
             if snap and self.journal:

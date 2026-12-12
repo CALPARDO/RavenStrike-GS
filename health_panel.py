@@ -37,6 +37,71 @@ COLORS = (
     ("#ffe2dc", "#8b3027"),
 )
 
+LYNX_ROWS = {
+    "b": ("Battery pack", 4, "Voltage, net current and temperature"),
+    "c": ("Charger", 2, "Charging status and charger current"),
+    "d": ("Motor driver", 2, "Driver communication errors and temperature"),
+    "i": ("IMU", 3, "Roll, pitch and local yaw in degrees"),
+    "o": ("Local pose", 4, "Filtered x, y and yaw relative to odom"),
+    "v": ("Wheel odometry", 4, "Wheel estimate in its local frame"),
+    "w": ("Wheel speeds", 4, "Front left, front right, rear left, rear right in rad/s"),
+    "s": ("Onboard PC", 4, "Lynx CPU load and temperature, RAM and disk usage"),
+    "p": ("Power I/O", 5, "Last latched switches from the hardware controller"),
+    "ekf": ("EKF monitor", 1, "Vendor topic diagnostic, independent of received odometry"),
+    "joy": ("Joystick", 1, "Lynx joystick driver diagnostic"),
+}
+
+
+def lynx_reading(key, row):
+    if (not isinstance(row, list) or len(row) != LYNX_ROWS[key][1]
+            or any(v is not None and (type(v) is not int or abs(v) >= 1000000) for v in row)):
+        return 2, "Incomplete", "—"
+    if key == "d":
+        flags, temperature = row
+        if flags is None or not 0 <= flags <= 255:
+            return 2, "Invalid", "—"
+        if not flags:
+            return 1, "Reporting", f"{temperature} °C" if temperature is not None else "—"
+        errors = ("Driver error", "Motor read", "Driver read", "Write", "CAN",
+                  "Heartbeat", "Motor timeout", "Driver timeout")
+        problems = [name for i, name in enumerate(errors) if flags & (1 << i)]
+        if temperature is not None:
+            problems.append(f"{temperature} °C")
+        return 3, "Fault", " · ".join(problems)
+    if key == "b" and row[3] is not None:
+        measurements = (f"{row[0]/100:.2f} V" if row[0] is not None else None,
+                        f"{row[1]/100:+.2f} A" if row[1] is not None else None,
+                        f"{row[2]/10:.1f} °C" if row[2] is not None else None)
+        value = " · ".join(v for v in measurements if v) or "—"
+        if row[3] != 1:
+            return 2, "Check health", value
+        if None in measurements:
+            return 2, "Incomplete", value
+        return 1, "Reporting", value
+    if None in row:
+        return 2, "Incomplete", "—"
+    if key in ("ekf", "joy"):
+        return {0: (1, "Normal", "OK"), 1: (2, "Warning", "Check driver"),
+                2: (3, "Error", "Check driver"), 3: (2, "Stale", "—")}.get(row[0], (2, "Invalid", "—"))
+    if key == "p":
+        if any(v not in (0, 1) for v in row):
+            return 2, "Invalid", "—"
+        active = [label for label, on in zip(("Aux", "Digital", "Motor", "Fan", "Plug"), row) if on]
+        return 1, "Latched", "On · " + ", ".join(active) if active else "All off"
+    if key == "c":
+        if row[0] not in (0, 1):
+            return 2, "Invalid", "—"
+        return 1, "Charging" if row[0] else "Idle", f"{row[1]/100:.2f} A"
+    elif key == "s":
+        value = f"CPU {row[0]}% · {row[1]} °C · RAM {row[2]}% · Disk {row[3]}%"
+    elif key == "i":
+        value = " · ".join(f"{label} {v/10:.1f}°" for label, v in zip(("R", "P", "Yaw"), row))
+    elif key == "w":
+        value = " / ".join(f"{v/100:.2f}" for v in row) + " rad/s"
+    else:
+        value = f"{row[0]/100:.2f}, {row[1]/100:.2f} m · {row[2]/10:.1f}° · {row[3]/100:.2f} m/s"
+    return 1, "Reporting", value
+
 
 class HealthPanel(QTableWidget):
     def __init__(self, status_type):
@@ -51,6 +116,7 @@ class HealthPanel(QTableWidget):
         self.remote_trigger = False
         self.waiting_for = ""
         self.diag_received = 0
+        self.lynx = {}
         self.setAccessibleName("Subsystem health table")
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(27)
@@ -68,11 +134,13 @@ class HealthPanel(QTableWidget):
             ("E-stop", "Reported emergency-stop input"),
         ]
         names.extend((name, tip) for _, name, _, _, tip in PROBES)
+        names.extend((name, tip) for name, _, tip in LYNX_ROWS.values())
         names.append(("Camera", "Fresh stamped camera calibration stream; image pixels are not inspected"))
         groups = {"Radio":"Radio", "Jetson":"Controller", "Battery":"Lynx", "E-stop":"Lynx",
                   "Mission FSM":"FSM", "Nav2":"Controller", "Odometry":"Lynx", "Spatial scan":"LiDAR",
                   "GNSS":"Lynx", "Perception":"Perception", "Command guard":"Controller",
                   "Cleaning":"Collector", "Camera":"Perception"}
+        groups.update({name: "Lynx" for name, _, _ in LYNX_ROWS.values()})
         order = ("Radio", "Controller", "Lynx", "LiDAR", "Perception", "Collector", "FSM")
         names.sort(key=lambda row: (order.index(groups[row[0]]), row[0]))
         self.categories = {}
@@ -125,12 +193,22 @@ class HealthPanel(QTableWidget):
             cell.setForeground(QColor(fg))
 
     def reset_observations(self):
+        self.lynx.clear()
         self.observed.clear()
         self.values.clear()
         self.diag_received = 0
         self.field_controls = False
         self.remote_trigger = False
         self.waiting_for = ""
+
+    def lynx_sample(self, data, ns):
+        if not isinstance(data, dict):
+            return
+        self.lynx.clear()
+        for key, (name, _, _) in LYNX_ROWS.items():
+            if key in data:
+                self.lynx[name] = lynx_reading(key, data[key])
+                self.observed[name] = ns / 1e9
 
     def diagnostics(self, data, ns):
         if not isinstance(data, list) or len(data) not in (4, 5):
@@ -180,6 +258,15 @@ class HealthPanel(QTableWidget):
         )
 
     def display(self, link, snap):
+        if snap is None:
+            # A basic status after a gap cannot confirm earlier optional readings.
+            self.lynx.clear()
+            self.field_controls = self.remote_trigger = False
+            self.waiting_for = ""
+            self.diag_received = 0
+            self.values.pop("Odometry", None)
+            self.values.pop("Spatial scan", None)
+            self.observed.pop("Camera", None)
         level = {
             "Radio ready": 1,
             "Waiting for Jetson": 2,
@@ -210,6 +297,15 @@ class HealthPanel(QTableWidget):
         self.values["Battery"] = f"{battery}%" if known else "—"
         self.values["E-stop"] = {0:"Released", 1:"Active"}.get(stop, "—")
         now = time.time()
+        for name, _, _ in LYNX_ROWS.values():
+            if snap and name in self.lynx and -1 <= now - self.observed[name] < 8:
+                level, state, value = self.lynx[name]
+            elif snap and name in self.observed:
+                level, state, value = 2, "Stale", "—"
+            else:
+                level, state, value = 0, "No report" if snap else "Unknown", "—"
+            self.indicate(name, level, state)
+            self.values[name] = value
         for name, cell in self.rows.items():
             observed = self.observed.get(name)
             value = self.values.get(name, "—") if snap else "—"
