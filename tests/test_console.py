@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent, QNativeGestureEvent, QPalette, QPointingDevice
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton, QWidget
 
 import gs
 from demo_site import DEMO_AREA, SITE, demo_obstacles
@@ -33,6 +33,20 @@ def window(monkeypatch, tmp_path):
     widget.close()
     widget.deleteLater()
     app.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture
+def layout_window(window):
+    # Native Windows caps top-level windows at the runner's desktop size.
+    # A child widget can exercise the full layout even on a 1024px display.
+    host = QWidget()
+    window.setParent(host)
+    host.show()
+    window.show()
+    QApplication.processEvents()
+    yield window
+    window.setParent(None)
+    host.close()
 
 
 def scroll(widget, delta):
@@ -213,14 +227,14 @@ def test_session_controls_and_reported_queue(window, monkeypatch):
 
 
 def test_review_follows_current_evidence_and_keeps_original_resolution(
-    window, monkeypatch, tmp_path
+    layout_window, monkeypatch, tmp_path
 ):
     import hashlib
 
     import numpy as np
     from PySide6.QtGui import QImage
 
-    w = window
+    w = layout_window
     monkeypatch.setattr(gs.Radio, "start", lambda self: None)
     monkeypatch.setattr(gs.Radio, "close", lambda self: None)
     monkeypatch.setattr(gs.Radio, "send", lambda *args: 17)
@@ -1354,8 +1368,8 @@ def test_field_angles_are_independent(window, monkeypatch):
     assert w.runway.robot == (40, -83, 90.0)
 
 
-def test_zoom_controls_and_workspace_layout(window):
-    w = window
+def test_zoom_controls_and_workspace_layout(layout_window):
+    w = layout_window
     for width, height in ((1024, 680), (1440, 900)):
         w.resize(width, height)
         QApplication.processEvents()
