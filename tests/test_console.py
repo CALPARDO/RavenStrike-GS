@@ -1,4 +1,4 @@
-"""Exercise the desktop controls offscreen. No network or serial device is required."""
+"""Exercise the desktop controls. No network or serial device is required."""
 
 import json
 import sys
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent, QFont, QNativeGestureEvent, QPalette, QPointingDevice
+from PySide6.QtGui import QContextMenuEvent, QNativeGestureEvent, QPalette, QPointingDevice
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton
 
@@ -19,15 +19,11 @@ from station import Journal
 
 @pytest.fixture
 def window(monkeypatch, tmp_path):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
     app = QApplication.instance() or QApplication([])
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     monkeypatch.setattr(gs, "Journal", lambda _: Journal(tmp_path))
     monkeypatch.setattr(gs.RunwayMap, "load", lambda *args: None)
-    original_font = app.font()
-    if sys.platform == "win32":
-        # Qt offscreen can use a wider fallback than the Windows desktop UI.
-        app.setFont(QFont("Segoe UI", 9))
     widget = gs.Window()
     widget.timer.stop()
     widget.show()
@@ -37,8 +33,6 @@ def window(monkeypatch, tmp_path):
     widget.close()
     widget.deleteLater()
     app.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
-    if sys.platform == "win32":
-        app.setFont(original_font)
 
 
 def scroll(widget, delta):

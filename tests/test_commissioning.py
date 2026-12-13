@@ -1,4 +1,5 @@
 import json
+import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -13,7 +14,7 @@ from wire import Codec
 
 @pytest.fixture
 def tool(monkeypatch, tmp_path):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
     app = QApplication.instance() or QApplication([])
     owner = QWidget()
     owner.codec = Codec()
