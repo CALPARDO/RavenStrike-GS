@@ -1503,3 +1503,52 @@ def test_recording_file_actions(window, tmp_path, monkeypatch):
     w.open_recording_action.trigger()
     assert results == [(True, 5), 5000, 4000, 5000, 0]
     assert w.radio is None
+
+
+def test_staged_update_radio_gate(window, monkeypatch):
+    from unittest.mock import Mock
+    from PySide6.QtWidgets import QMenu
+    import mac_updates
+
+    bridge = Mock()
+    bridge.rs_ready.return_value = None
+    bridge.rs_auto.return_value = 1
+    bridge.rs_link.return_value = 1
+    monkeypatch.setattr(mac_updates, "load_bridge", lambda: bridge)
+    monkeypatch.setattr(gs.Radio, "start", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "close", lambda self: None)
+    menu = QMenu(window)
+    updates = window.updates = mac_updates.attach(window, menu, window.link.parent().layout())
+    assert updates.button.isHidden()
+    updates.check.trigger()
+    bridge.rs_check.assert_called_once()
+    updates.auto.trigger()
+    bridge.rs_set_auto.assert_called_once_with(False)
+    bridge.rs_ready.return_value = b"1.4.2"
+    updates.refresh()
+    assert not updates.button.isHidden()
+    window.port.setCurrentText("fixture")
+
+    def connect_during_prompt(*args):
+        window.connect_radio()
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", connect_during_prompt)
+    updates.install()
+    bridge.rs_link.assert_called_with(1)
+    updates.refresh()
+    assert not updates.check.isEnabled() and not updates.button.isEnabled()
+    bridge.rs_install.assert_not_called()
+    window.disconnect()
+    bridge.rs_link.assert_called_with(0)
+    updates.refresh()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    updates.install()
+    bridge.rs_install.assert_not_called()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    updates.button.click()
+    bridge.rs_install.assert_called_once()
+    bridge.rs_link.return_value = 0
+    with pytest.raises(ValueError, match="installing"):
+        window.connect_radio()
+    assert window.radio is None and window.journal is None

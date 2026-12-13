@@ -3,7 +3,7 @@ name: Desktop builds
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, test/mac-updater]
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
@@ -27,7 +27,7 @@ jobs:
           - { runner: windows-2025, platform: windows-x64 }
           - { runner: macos-15, platform: macos-arm64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -48,6 +48,15 @@ jobs:
         run: python -m pip install -r requirements.txt pytest Pillow pyinstaller==6.22.3
       - name: Test station behavior
         run: python -m pytest -q tests
+      - name: Compile and load Sparkle bridge
+        if: runner.os == 'macOS'
+        run: bash tools/macos/framework.sh
+      - name: Import Developer ID for stable tags
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: bash tools/macos/identity.sh
       - name: Build desktop application
         run: |
           git rev-parse --short=12 HEAD > BUILD_ID
@@ -56,10 +65,22 @@ jobs:
             icon="$RUNNER_TEMP/ravenstrike-macos.png"
             python -c 'import sys, appearance; sys.exit(not appearance.macos_icon().save(sys.argv[1]))' "$icon"
           fi
-          python -m PyInstaller --noconfirm --windowed --onedir --name RavenStrike-GS \
+          set --
+          if [[ -n "${MAC_SIGN_IDENTITY:-}" ]]; then
+            set -- --codesign-identity "$MAC_SIGN_IDENTITY" --osx-bundle-identifier com.calpardo.ravenstrike.gs
+          fi
+          python -m PyInstaller "$@" --noconfirm --windowed --onedir --name RavenStrike-GS \
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
             --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
+      - name: Embed and sign the stable Mac updater
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: bash tools/macos/sign.sh
+      - name: Remove temporary signing keychain
+        if: always() && runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: security delete-keychain "$RUNNER_TEMP/sparkle/signing.keychain-db"
       - name: Smoke-test packaged application
         run: python tests/packaged_smoke.py
       - name: Check Windows map with live satellite and street tiles
@@ -80,7 +101,17 @@ jobs:
         if: failure() && runner.os == 'Windows'
         shell: pwsh
         run: Get-Content "$env:LOCALAPPDATA/RavenStrike-GS/logs/desktop-crash.log" -Tail 80 -ErrorAction SilentlyContinue
+      - name: Notarize Mac app and sign update feed
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash tools/macos/publish.sh
       - name: Archive application
+        if: runner.os != 'macOS' || github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -93,7 +124,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: RavenStrike-GS-${{ matrix.platform }}
-          path: RavenStrike-GS-${{ matrix.platform }}.*
+          path: |
+            RavenStrike-GS-${{ matrix.platform }}.*
+            appcast.xml
           if-no-files-found: error
           compression-level: 0
 
@@ -116,5 +149,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum RavenStrike-GS-* > SHA256SUMS
-          gh release create "$TAG" --verify-tag --generate-notes RavenStrike-GS-* SHA256SUMS
+          test -s appcast.xml && test -s RavenStrike-GS-macos-arm64.zip || exit 1
+          sha256sum appcast.xml RavenStrike-GS-* > SHA256SUMS
+          gh release create "$TAG" --verify-tag --generate-notes appcast.xml RavenStrike-GS-* SHA256SUMS
