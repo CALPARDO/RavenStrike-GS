@@ -59,7 +59,7 @@ def appcast(tag, length, signature):
 
 
 if __name__ == "__main__":
-    tag = os.environ["GITHUB_REF_NAME"]
+    tag = os.environ["RELEASE_TAG"]
     if sys.argv[1] == "configure":
         configure(Path(sys.argv[2]), tag, os.environ["SPARKLE_PUBLIC_KEY"])
     elif sys.argv[1] == "feed":

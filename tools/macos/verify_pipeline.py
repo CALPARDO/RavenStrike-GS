@@ -83,10 +83,20 @@ def trial(mode, work):
         make_app(target, "v1.0.0", mode, work, url, identifier)
         make_app(new, "v1.0.1", mode, work, url, identifier)
         zipfile = work/release.ARCHIVE
-        run("ditto", "-c", "-k", "--keepParent", new, zipfile)
-        sig = sign("-p", zipfile)
-        sign("--verify", zipfile, sig)
+        # Build the production ZIP and GitHub feed. Only the local URL is rewritten.
+        sp.run(["bash", Path(__file__).resolve().with_name("archive.sh"), new],
+               cwd=work, check=True, env=dict(os.environ, RELEASE_TAG="v1.0.1",
+               SPARKLE_PRIVATE_KEY=seed.decode(), SPARKLE_PUBLIC_KEY=public))
         feed = work/"appcast.xml"
+        sign("--verify", feed)
+        data = feed.read_bytes()
+        assert release.RELEASES.encode() in data
+        # Extract the unsigned document using its original serializer.
+        from xml.etree import ElementTree as ET
+        item = ET.fromstring(data).find("channel/item/enclosure")
+        sig = item.get(f"{{{release.NS}}}edSignature")
+        sign("--verify", zipfile, sig)
+        assert int(item.get("length")) == zipfile.stat().st_size
         data = release.appcast("v1.0.1", zipfile.stat().st_size, sig)
         feed.write_bytes(data.replace(release.RELEASES.encode(), url.encode()))
         sign(feed)

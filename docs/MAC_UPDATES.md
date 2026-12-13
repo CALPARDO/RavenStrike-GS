@@ -8,6 +8,10 @@ While the app is open, Sparkle checks about every four hours. A staged update in
 
 Use a Mac with an active Apple Developer Program membership, an exported Developer ID Application certificate and private key in a password-protected P12, and an App Store Connect team API key with notarization access. Keep the keys outside the checkout. Protect version tags and restrict release access to trusted maintainers.
 
+Apple requires the [Account Holder](https://developer.apple.com/help/account/certificates/create-developer-id-certificates) for the exportable certificate. Confirm the paid team in Xcode. In Keychain Access, open My Certificates and check whether a valid Developer ID Application entry already expands to a private key. Export that entry with its private key as a password-protected P12. For a new certificate, use Xcode → Settings → Accounts → Manage Certificates or have the Account Holder issue it using a [CSR from the signing Mac](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/). Install the returned certificate on the Mac that made the request. Keep the private key on the signing Mac until it is securely exported for CI.
+
+For the [team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api), use Users and Access → Integrations → App Store Connect API → Team Keys. The Account Holder or Admin can generate a key with Developer access. Record its issuer and key ID and save the P8 when Apple offers the one-time download.
+
 Run these commands in a private terminal with GitHub CLI authenticated as a repository administrator. Adjust the two local key paths first. The interactive prompts take the P12 password, API key ID and API issuer ID respectively.
 
 ```bash
@@ -36,6 +40,8 @@ Use [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.1
 ```
 
 ## Release verification
+
+Before publishing, run Desktop builds manually on a reviewed branch with **Sign and notarize a Mac build for verification** selected. This produces a v0.0.1 rehearsal artifact without a GitHub release. The test feed in the ordinary branch workflow uses temporary keys, a local server and isolated copies of the actual GS. It never publishes a feed or embeds the probe into the uploaded app.
 
 Push increasing stable tags of the form `v1.2.3`. The workflow requires working signing credentials on version tags. Branch builds remain development artifacts. Each stable release must include the Mac ZIP and signed appcast.xml since installed apps read the latest release feed.
 

@@ -7,6 +7,10 @@ on:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
+      signed_mac_rehearsal:
+        description: Sign and notarize a Mac build for verification without publishing a release
+        type: boolean
+        default: false
       online_windows_map:
         description: Exercise the packaged Windows map with live imagery providers
         type: boolean
@@ -28,6 +32,9 @@ jobs:
           - { runner: macos-15, platform: macos-arm64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      SIGN_MAC: ${{ matrix.platform == 'macos-arm64' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal)) }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.1' || github.ref_name }}
     defaults:
       run:
         shell: bash
@@ -52,7 +59,7 @@ jobs:
         if: runner.os == 'macOS'
         run: bash tools/macos/framework.sh
       - name: Import Developer ID for stable tags
-        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: env.SIGN_MAC == 'true'
         env:
           MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
@@ -74,12 +81,12 @@ jobs:
             --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
       - name: Embed and sign the stable Mac updater
-        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: env.SIGN_MAC == 'true'
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: bash tools/macos/sign.sh
       - name: Remove temporary signing keychain
-        if: always() && runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: always() && env.SIGN_MAC == 'true'
         run: security delete-keychain "$RUNNER_TEMP/sparkle/signing.keychain-db"
       - name: Smoke-test packaged application
         run: python tests/packaged_smoke.py
@@ -102,7 +109,7 @@ jobs:
         shell: pwsh
         run: Get-Content "$env:LOCALAPPDATA/RavenStrike-GS/logs/desktop-crash.log" -Tail 80 -ErrorAction SilentlyContinue
       - name: Notarize Mac app and sign update feed
-        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: env.SIGN_MAC == 'true'
         env:
           ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -111,7 +118,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: bash tools/macos/publish.sh
       - name: Archive application
-        if: runner.os != 'macOS' || github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+        if: env.SIGN_MAC != 'true'
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -130,7 +137,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Verify signed local upgrades and tamper rejection
-        if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
+        if: runner.os == 'macOS' && env.SIGN_MAC != 'true'
         run: python -u tools/macos/verify_pipeline.py
 
   release:
