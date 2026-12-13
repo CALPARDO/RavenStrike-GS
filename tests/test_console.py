@@ -1,12 +1,14 @@
 """Exercise the desktop controls offscreen. No network or serial device is required."""
 
 import json
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent, QNativeGestureEvent, QPalette, QPointingDevice
+from PySide6.QtGui import QContextMenuEvent, QFont, QNativeGestureEvent, QPalette, QPointingDevice
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton
 
@@ -22,6 +24,10 @@ def window(monkeypatch, tmp_path):
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     monkeypatch.setattr(gs, "Journal", lambda _: Journal(tmp_path))
     monkeypatch.setattr(gs.RunwayMap, "load", lambda *args: None)
+    original_font = app.font()
+    if sys.platform == "win32":
+        # Qt offscreen can use a wider fallback than the Windows desktop UI.
+        app.setFont(QFont("Segoe UI", 9))
     widget = gs.Window()
     widget.timer.stop()
     widget.show()
@@ -31,6 +37,8 @@ def window(monkeypatch, tmp_path):
     widget.close()
     widget.deleteLater()
     app.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
+    if sys.platform == "win32":
+        app.setFont(original_font)
 
 
 def scroll(widget, delta):
@@ -1455,9 +1463,9 @@ def test_recording_file_actions(window, tmp_path, monkeypatch):
     w.log_folder = journal.folder
     w.tick()
     opened = []
-    monkeypatch.setattr(gs.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    monkeypatch.setattr(gs.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or True)
     w.open_logs.action.trigger()
-    assert opened == [str(journal.folder)]
+    assert opened == [journal.folder]
     dest = tmp_path / "export.zip"
     monkeypatch.setattr(gs.QFileDialog, "getSaveFileName", lambda *a: (str(dest), ""))
     w.export_action.trigger()
