@@ -129,6 +129,9 @@ jobs:
             appcast.xml
           if-no-files-found: error
           compression-level: 0
+      - name: Verify signed local upgrades and tamper rejection
+        if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
+        run: python -u tools/macos/verify_pipeline.py
 
   release:
     name: Publish tagged release
