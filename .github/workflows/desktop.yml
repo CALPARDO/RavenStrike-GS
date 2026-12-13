@@ -3,7 +3,7 @@ name: Desktop builds
 on:
   pull_request:
   push:
-    branches: [main, test/mac-updater]
+    branches: [main]
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
