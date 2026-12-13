@@ -58,7 +58,25 @@ jobs:
       - name: Compile and load Sparkle bridge
         if: runner.os == 'macOS'
         run: bash tools/macos/framework.sh
-      - name: Import Developer ID for stable tags
+      - name: Verify Sparkle key pair
+        if: env.SIGN_MAC == 'true'
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash tools/macos/check-key.sh
+      - name: Verify Apple notary authentication
+        if: env.SIGN_MAC == 'true'
+        env:
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/sparkle/auth.p8"
+          trap 'rm -f "$key"' EXIT
+          printf %s "$ASC_KEY_BASE64" | base64 -D > "$key"
+          xcrun notarytool history --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --output-format json >/dev/null
+      - name: Import Developer ID Application identity
         if: env.SIGN_MAC == 'true'
         env:
           MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -87,7 +105,9 @@ jobs:
         run: bash tools/macos/sign.sh
       - name: Remove temporary signing keychain
         if: always() && env.SIGN_MAC == 'true'
-        run: security delete-keychain "$RUNNER_TEMP/sparkle/signing.keychain-db"
+        run: |
+          keychain="$RUNNER_TEMP/sparkle/signing.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
       - name: Smoke-test packaged application
         run: python tests/packaged_smoke.py
       - name: Check Windows map with live satellite and street tiles
