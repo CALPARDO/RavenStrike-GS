@@ -7,7 +7,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHeaderView,
+    QMenu,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -103,6 +105,33 @@ def lynx_reading(key, row):
     return 1, "Reporting", value
 
 
+def router_reading(row):
+    """Decode the optional RUTM50 snapshot. HDOP is dimensionless."""
+    invalid = (2, "Invalid data", "Check NMEA forwarding")
+    if not isinstance(row, list) or not row or type(row[0]) is not int:
+        return invalid
+    if len(row) == 1:
+        return {
+            0: (0, "No stream", "Check UDP forwarding"),
+            1: (2, "No fix", "Check antenna and sky view"),
+            4: (2, "Stale fix", "Check UTC and forwarding cache"),
+            5: (3, "Input offline", "Check Jetson LAN address and port"),
+            6: (2, "RMC only", "Enable GGA forwarding"),
+            7: (2, "GGA only", "Enable RMC forwarding"),
+        }.get(row[0], invalid)
+    if len(row) != 5 or row[0] != 2:
+        return invalid
+    _, sats, hdop, height, speed = row
+    if (not all(type(v) is int for v in (sats, hdop, height))
+            or not 4 <= sats <= 99 or not 1 <= hdop <= 9999 or not -10000 <= height <= 200000
+            or speed is not None and (type(speed) is not int or not 0 <= speed <= 25723)):
+        return invalid
+    value = f"{sats} sat · HDOP {hdop/100:.2f} · {height/10:.1f} m MSL"
+    if speed is not None:
+        value += f" · {speed/100:.2f} m/s"
+    return 1, "Map only", value
+
+
 class HealthPanel(QTableWidget):
     def __init__(self, status_type):
         super().__init__()
@@ -117,6 +146,8 @@ class HealthPanel(QTableWidget):
         self.waiting_for = ""
         self.diag_received = 0
         self.lynx = {}
+        self.imu_yaw = self.gnss_course = None
+        self.router = None
         self.setAccessibleName("Subsystem health table")
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(27)
@@ -177,6 +208,21 @@ class HealthPanel(QTableWidget):
             self.categories[group] = (toggle, summary, children)
             toggle.toggled.connect(lambda opened, key=group: self.expand_group(key, opened))
 
+    def contextMenuEvent(self, event):
+        index = self.indexAt(event.pos())
+        if not index.isValid():
+            event.ignore()
+            return
+        toggle = self.cellWidget(index.row(), index.column())
+        # Capture the complete value before the next telemetry refresh.
+        text = toggle.text() if toggle else (index.data() or "").strip()
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        action = menu.addAction("Copy")
+        action.triggered.connect(lambda: QApplication.clipboard().setText(text))
+        menu.popup(event.globalPos())
+        event.accept()
+
     def expand_group(self, group, opened):
         toggle, _, children = self.categories[group]
         toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
@@ -194,6 +240,8 @@ class HealthPanel(QTableWidget):
 
     def reset_observations(self):
         self.lynx.clear()
+        self.imu_yaw = self.gnss_course = None
+        self.router = None
         self.observed.clear()
         self.values.clear()
         self.diag_received = 0
@@ -205,10 +253,18 @@ class HealthPanel(QTableWidget):
         if not isinstance(data, dict):
             return
         self.lynx.clear()
+        self.imu_yaw = self.gnss_course = None
+        self.router = (ns / 1e9, router_reading(data["g"])) if "g" in data else None
+        course = data.get("cog")
+        if (self.router and self.router[1][0] == 1 and type(course) is int
+                and 0 <= course < 3600 and (data["g"][4] or 0) >= 50):
+            self.gnss_course = (ns / 1e9, course / 10)
         for key, (name, _, _) in LYNX_ROWS.items():
             if key in data:
                 self.lynx[name] = lynx_reading(key, data[key])
                 self.observed[name] = ns / 1e9
+                if key == "i" and self.lynx[name][0] == 1 and abs(data[key][2]) <= 1800:
+                    self.imu_yaw = (ns / 1e9, data[key][2] / 10)
 
     def diagnostics(self, data, ns):
         if not isinstance(data, list) or len(data) not in (4, 5):
@@ -257,10 +313,12 @@ class HealthPanel(QTableWidget):
             else "Awaiting system status"
         )
 
-    def display(self, link, snap):
+    def display(self, link, snap, position_stamp=None):
         if snap is None:
             # A basic status after a gap cannot confirm earlier optional readings.
             self.lynx.clear()
+            self.imu_yaw = self.gnss_course = None
+            self.router = None
             self.field_controls = self.remote_trigger = False
             self.waiting_for = ""
             self.diag_received = 0
@@ -297,6 +355,21 @@ class HealthPanel(QTableWidget):
         self.values["Battery"] = f"{battery}%" if known else "—"
         self.values["E-stop"] = {0:"Released", 1:"Active"}.get(stop, "—")
         now = time.time()
+        # A live map point does not certify navigation receiver health.
+        no_receiver = snap is not None and not ((snap.health >> self.status_type.GNSS) & 3)
+        router = self.router if no_receiver else None
+        map_stamp = position_stamp if no_receiver else None
+        if router:
+            stamp, (level, label, value) = router
+            if not -1 <= now-stamp < 8:
+                level, label, value = 2, "Stale", "—"
+            elif level == 1 and position_stamp is None:
+                level, label, value = 2, "Waiting for fix", "—"
+            map_stamp = position_stamp if level == 1 else stamp
+            self.indicate("GNSS", level, label)
+            self.values["GNSS"] = "RUTM50 · " + value
+        elif map_stamp is not None:
+            self.indicate("GNSS", 0, "Position only")
         for name, _, _ in LYNX_ROWS.values():
             if snap and name in self.lynx and -1 <= now - self.observed[name] < 8:
                 level, state, value = self.lynx[name]
@@ -307,7 +380,7 @@ class HealthPanel(QTableWidget):
             self.indicate(name, level, state)
             self.values[name] = value
         for name, cell in self.rows.items():
-            observed = self.observed.get(name)
+            observed = map_stamp if name == "GNSS" and map_stamp is not None else self.observed.get(name)
             value = self.values.get(name, "—") if snap else "—"
             if name in ("Spatial scan", "Odometry") and time.monotonic() - self.diag_received >= 8:
                 value = "—"
@@ -320,6 +393,8 @@ class HealthPanel(QTableWidget):
                     item.setText(text)
                     item.setToolTip(text)
         for key, name, good, fault, _ in PROBES:
+            if key == "GNSS" and map_stamp is not None:
+                continue
             state = (snap.health >> getattr(self.status_type, key)) & 3 if snap else 0
             warning = "Not ready" if key == "NAV2" else "Degraded"
             self.indicate(name, state, (("No report" if snap else "Unknown"), good, warning, fault)[state])

@@ -61,7 +61,7 @@ from PySide6.QtWidgets import (
 )
 from serial.tools import list_ports
 
-from appearance import field_theme, icon
+from appearance import field_theme, icon, zoom_controls
 from commissioning import CommissioningDialog
 from demo_replay import DemoReplay, SimulationView
 from demo_site import SITE, SITE_ZOOM, demo_obstacles
@@ -214,11 +214,13 @@ class Window(QMainWindow):
         header = QFrame()
         header.setObjectName("header")
         bar = QHBoxLayout(header)
-        bar.setContentsMargins(18, 10, 18, 10)
+        bar.setContentsMargins(16, 9, 16, 9)
+        bar.setSpacing(9)
         mark = QLabel()
         mark.setPixmap(self.windowIcon().pixmap(34, 34))
         bar.addWidget(mark)
         bar.addWidget(label("RavenStrike", "brand"))
+        bar.addSpacing(12)
         switch = QWidget()
         switch.setObjectName("workspaceSwitch")
         controls = QHBoxLayout(switch)
@@ -263,9 +265,13 @@ class Window(QMainWindow):
         self.radio_dialog = QDialog(self)
         self.radio_dialog.setWindowTitle("Radio connection")
         connection = QVBoxLayout(self.radio_dialog)
+        connection.setContentsMargins(18, 16, 18, 16)
+        connection.setSpacing(12)
+        connection.addWidget(label("Radio connection", "heading"))
         connection.addWidget(label("Serial port", "field"))
         self.port = QComboBox()
         self.port.setEditable(True)
+        self.port.setMinimumContentsLength(28)
         self.port.setAccessibleName("Radio serial port")
         self.port.lineEdit().setPlaceholderText("Serial port")
         connection.addWidget(self.port)
@@ -298,6 +304,7 @@ class Window(QMainWindow):
         self.sidebar = QStackedWidget()
         self.sidebar.addWidget(inspector)
         self.splitter.addWidget(self.sidebar)
+        self.splitter.setHandleWidth(10)
         self.activity_panel(QVBoxLayout(inspector))
         self.splitter.setStretchFactor(0, 3)
         self.splitter.setStretchFactor(1, 1)
@@ -342,7 +349,7 @@ class Window(QMainWindow):
         meters.setContentsMargins(12, 4, 10, 4)
         meters.setSpacing(8)
         self.instruments = []
-        for name in ("Battery", "E-stop", "Heading"):
+        for name in ("Battery", "E-stop", "True heading"):
             if self.instruments:
                 separator = QFrame()
                 separator.setFrameShape(QFrame.Shape.VLine)
@@ -373,10 +380,17 @@ class Window(QMainWindow):
         details.setContentsMargins(16, 14, 16, 12)
         details.setSpacing(10)
         details.addWidget(label("Subsystem health", "heading"))
+        details.addWidget(label("Expand a subsystem for readings. Right-click a cell to copy it.", "muted"))
         self.health_panel = HealthPanel(self.codec.types["FieldStatus"])
         details.addWidget(self.health_panel)
         self.health_action.toggled.connect(drawer.setVisible)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        self.copy_health = buttons.addButton("Copy all", QDialogButtonBox.ButtonRole.ActionRole)
+        self.copy_health.setToolTip("Copy all subsystem readings, including collapsed groups")
+        self.copy_health.clicked.connect(self.copy_subsystem_health)
+        self.copy_health_reset = QTimer(drawer)
+        self.copy_health_reset.setSingleShot(True)
+        self.copy_health_reset.timeout.connect(lambda: self.copy_health.setText("Copy all"))
         buttons.button(QDialogButtonBox.StandardButton.Close).setAccessibleName("Close subsystem health")
         buttons.rejected.connect(drawer.reject)
         drawer.finished.connect(lambda _: self.health_action.setChecked(False))
@@ -386,11 +400,11 @@ class Window(QMainWindow):
         pane = column
         bar = QHBoxLayout()
         pane.addLayout(bar)
-        self.map_heading = label("Map", "heading")
-        bar.addWidget(self.map_heading)
-        bar.addStretch()
+        pane.setContentsMargins(12, 10, 12, 8)
         self.runway = RunwayMap()
         bar.addWidget(self.runway.layer_switch())
+        zoom_controls(bar, self.runway.change_zoom, "Map")
+        bar.addStretch()
         self.runway.pointPicked.connect(self.pick_location)
         self.runway.targetPicked.connect(self.select_target)
         self.locate = self.button(bar, "Locate UGV", self.locate_robot)
@@ -399,6 +413,16 @@ class Window(QMainWindow):
         self.fit_route.setIcon(icon("fit"))
         for control in (self.locate, self.fit_route):
             control.setObjectName("mapTool")
+        angles = QHBoxLayout()
+        pane.addLayout(angles)
+        self.imu_yaw = label("IMU yaw  —", "angle")
+        self.imu_yaw.setToolTip("Relative to the IMU local frame. May drift over time.")
+        self.gnss_course = label("GNSS course  —", "angle")
+        self.gnss_course.setToolTip("Direction of travel from true north. Requires a fresh moving fix (≥ 0.5 m/s).")
+        angles.addWidget(self.imu_yaw)
+        angles.addSpacing(6)
+        angles.addWidget(self.gnss_course)
+        angles.addStretch()
         pane.addWidget(self.runway, 1)
         legend = QHBoxLayout()
         pane.addLayout(legend)
@@ -407,6 +431,7 @@ class Window(QMainWindow):
         self.obstacle_key = label("◆  Sim obstacle", "obstacleKey")
         legend.addWidget(self.obstacle_key)
         self.robot_caption = label("", "muted")
+        self.robot_caption.setWordWrap(True)
         self.robot_caption.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.robot_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         legend.addWidget(self.robot_caption, 1)
@@ -417,6 +442,8 @@ class Window(QMainWindow):
         self.draft_dialog = QDialog(self)
         self.draft_dialog.setWindowTitle("Add FOD location")
         pane = QVBoxLayout(self.draft_dialog)
+        pane.setContentsMargins(18, 16, 18, 16)
+        pane.setSpacing(14)
         pane.addWidget(label("WGS84 target", "heading"))
         fields = QHBoxLayout()
         pane.addLayout(fields)
@@ -445,7 +472,7 @@ class Window(QMainWindow):
         self.submit.setObjectName("primary")
 
     def mission_panel(self, column):
-        self.status = label("No active session", "muted")
+        self.status = label("No active session", "summary")
         self.status.setWordWrap(True)
         column.addWidget(self.status)
         self.phase_readout = label("", "phase")
@@ -508,9 +535,19 @@ class Window(QMainWindow):
         self.tasks = self.target_table("Mission targets")
         self.tasks.itemActivated.connect(self.locate_row)
         pane.addWidget(self.tasks, 1)
-        self.empty_targets = label("No targets in this session", "muted")
-        self.empty_targets.setWordWrap(True)
-        self.empty_targets.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.empty_targets = QFrame()
+        self.empty_targets.setObjectName("empty")
+        empty = QVBoxLayout(self.empty_targets)
+        empty.addStretch()
+        pin = QLabel()
+        pin.setPixmap(icon("target").pixmap(30, 30))
+        empty.addWidget(pin, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty.addWidget(label("No targets in this session", "field"), 0, Qt.AlignmentFlag.AlignHCenter)
+        hint = label("Click the map to preview a FOD location.", "muted")
+        hint.setWordWrap(True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty.addWidget(hint)
+        empty.addStretch()
         pane.addWidget(self.empty_targets, 1)
         self.selection_info = label("", "muted")
         self.selection_info.setWordWrap(True)
@@ -527,6 +564,7 @@ class Window(QMainWindow):
         self.tasks.currentItemChanged.connect(self.update_timeline)
         self.open_review = self.button(pane, "Open operator review", self.show_review)
         self.open_review.setObjectName("reviewAction")
+        pane.addStretch()
         self.review_page = QDialog(self)
         self.review_page.setWindowTitle("Operator review")
         self.review_page.setWindowModality(Qt.WindowModality.WindowModal)
@@ -575,6 +613,8 @@ class Window(QMainWindow):
         activity = self.activity = QWidget()
         self.tabs.addTab(activity, icon("log"), "Activity")
         pane = QVBoxLayout(activity)
+        pane.setContentsMargins(14, 12, 14, 12)
+        pane.setSpacing(10)
         bar = QHBoxLayout()
         pane.addLayout(bar)
         bar.addWidget(label("Event log", "heading"))
@@ -624,7 +664,7 @@ class Window(QMainWindow):
         self.stop_app.setObjectName("stopSimulation")
         self.stop_app.setIcon(icon("stop"))
         layout.addWidget(label("Job status", "section"))
-        self.job_label = label("", "muted")
+        self.job_label = label("", "summary")
         self.job_label.setWordWrap(True)
         layout.addWidget(self.job_label)
         stats = QFormLayout()
@@ -770,6 +810,9 @@ class Window(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle("Preferences")
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(14)
+        layout.addWidget(label("Preferences", "heading"))
         follow = QCheckBox("Follow the vehicle when opening the console")
         follow.setChecked(self.settings.value("follow", False, type=bool))
         layout.addWidget(follow)
@@ -1100,6 +1143,20 @@ class Window(QMainWindow):
         layout.addWidget(close)
         dialog.exec()
 
+    def copy_subsystem_health(self):
+        lines = [
+            f"RavenStrike GS {self.build} · {time.strftime('%Y-%m-%d %H:%M:%S %z')}",
+            "Category\tSignal\tStatus\tLast observed\tValue",
+        ]
+        panel = self.health_panel
+        for group, (_, _, children) in panel.categories.items():
+            for cell in children:
+                fields = [panel.item(cell.row(), col).text().strip() for col in range(4)]
+                lines.append("\t".join([group, *fields]))
+        QApplication.clipboard().setText("\n".join(lines))
+        self.copy_health.setText("Copied")
+        self.copy_health_reset.start(1500)
+
     def copy_diagnostics(self):
         lines = [
             f"RavenStrike GS build {self.build}",
@@ -1292,6 +1349,9 @@ class Window(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle("Start supervised session")
         form = QFormLayout(dialog)
+        form.setContentsMargins(18, 16, 18, 16)
+        form.setSpacing(12)
+        form.addRow(QLabel("Enter the surveyed home pose in the robot’s map frame."))
         edits = []
         for label, default in [
             ("UGV callsign", "UGV-1"),
@@ -1406,10 +1466,23 @@ class Window(QMainWindow):
                 self.runway.center = mappable[:2]
             self.runway.update()
         self.locate.setEnabled(bool(mappable))
+        now = time.time()
+        for widget, title, sample, units in (
+            (self.imu_yaw, "IMU yaw", self.health_panel.imu_yaw, "° local"),
+            (self.gnss_course, "GNSS course", self.health_panel.gnss_course if pose else None, "° true"),
+        ):
+            reading = "—"
+            if ready and sample:
+                stamp, angle = sample
+                age = now - stamp
+                if -1 <= age < 8:
+                    reading = f"{angle:.1f}{units} · {max(0, int(age))} s ago"
+            widget.setText(f"{title}  {reading}")
         if pose:
             lat, lon, bearing = pose
-            course = "heading unavailable" if bearing is None else f"{bearing:.1f}° true"
-            caption = f"UGV   {lat:.7f}°, {lon:.7f}°   ·   {course}"
+            course = "True heading unavailable" if bearing is None else f"{bearing:.1f}° true"
+            source = "RUTM50 · map only" if self.health_panel.router else "UGV"
+            caption = f"{source}   {lat:.7f}°, {lon:.7f}°   ·   {course}"
         elif self.track.position:
             stamp = eastern(self.track.stamp / 1e9) + " ET"
             caption = f"UGV location stale · Last fix {stamp}"
@@ -1502,7 +1575,8 @@ class Window(QMainWindow):
                                     shift = getattr(msg, key)
                                     level = (msg.health >> shift) & 3
                                     if previous is None or level != (previous.health >> shift) & 3:
-                                        text = f"{name} · " + ("No report", good, "Degraded", fault)[level]
+                                        signal = "Navigation GNSS" if key == "GNSS" else name
+                                        text = f"{signal} · " + ("No report", good, "Degraded", fault)[level]
                                         self.event_line(text, source="UGV")
                                         self.journal.log("health_change", text, received=when)
                                 self.journal.log(
@@ -1693,7 +1767,7 @@ class Window(QMainWindow):
                     self.health_panel.values["Mission FSM"] += " · " + self.health_panel.waiting_for
             watch = ("Battery", "E-stop", "Camera", "Charger", "Motor driver")
             before = {name: self.health_panel.rows[name].text() for name in watch}
-            self.health_panel.display(state, snap)
+            self.health_panel.display(state, snap, self.track.stamp / 1e9 if snap and fix else None)
             if snap and self.journal:
                 for name in watch:
                     status = self.health_panel.rows[name].text()

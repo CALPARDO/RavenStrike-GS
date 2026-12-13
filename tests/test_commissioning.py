@@ -75,3 +75,31 @@ def test_close_cancels_active_and_pending(tool):
     assert tool.owner.station.send.call_args.args[1].operation == "cancel-check"
     assert tool.rows["resources"][0].text(1) == tool.rows["nav"][0].text(1) == "Skipped"
     assert not tool.timer.isActive()
+
+
+def test_leds_are_manual_only(tool):
+    from commissioning import LED_TESTS
+    tool.run_all.click()
+    assert not set(LED_TESTS).intersection(tool.pending)
+    tool.cancel()
+    for key in LED_TESTS:
+        item = tool.rows[key][0]
+        assert item.text(1) == "Not Run"
+        assert tool.tree.itemWidget(item.parent(), 4) is None
+        assert tool.tree.itemWidget(item, 4).text() == "Play"
+    tool.start(["led-left", "led-right"])
+    assert not tool.timer.isActive()
+
+
+def test_led_requires_field_and_acceptance_is_not_a_visual_pass(tool):
+    tool.owner.field_busy = lambda: False
+    tool.owner.simulation = True
+    tool.start(["led-achieved"])
+    tool.advance()
+    tool.owner.station.send.assert_not_called()
+    tool.owner.simulation = False
+    tool.start(["led-achieved"])
+    msg = tool.owner.station.send.call_args.args[1]
+    assert (msg.operation, msg.scenario) == ("led-test", "led-achieved")
+    tool.reply(json.dumps([msg.request_id, msg.scenario, "A", "Check LEDs"]))
+    assert tool.rows["led-achieved"][0].text(1) == "Accepted"

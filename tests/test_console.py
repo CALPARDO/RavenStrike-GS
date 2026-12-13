@@ -5,8 +5,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QNativeGestureEvent, QPalette, QPointingDevice
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton
 
@@ -29,12 +29,47 @@ def window(monkeypatch, tmp_path):
     yield widget
     widget.disconnect()
     widget.close()
+    widget.deleteLater()
+    app.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
 
 
 def scroll(widget, delta):
     window = widget.window()
     pos = widget.mapTo(window, widget.rect().center())
     QTest.wheelEvent(window.windowHandle(), pos, QPoint(0, delta))
+
+
+def test_map_native_pinch(window):
+    view = window.runway
+    initial = view.zoom
+    native = Qt.NativeGestureType
+    pos = QPointF(view.rect().center())
+
+    def send(kind, value=0.0):
+        event = QNativeGestureEvent(kind, QPointingDevice.primaryPointingDevice(),
+                                    2, pos, pos, pos, value, QPointF())
+        assert QApplication.sendEvent(view, event)
+        assert event.isAccepted()
+
+    send(native.BeginNativeGesture)
+    send(native.ZoomNativeGesture, 0.15)
+    assert view.zoom == initial
+    send(native.ZoomNativeGesture, 0.20)
+    assert view.zoom == initial
+    send(native.ZoomNativeGesture, 0.25)
+    assert view.zoom == initial + 1
+    send(native.EndNativeGesture)
+    send(native.BeginNativeGesture)
+    send(native.ZoomNativeGesture, 0.45)
+    assert view.zoom == initial + 1  # previous gesture's remainder was cleared
+    send(native.EndNativeGesture)
+    send(native.BeginNativeGesture)
+    send(native.ZoomNativeGesture, -0.26)
+    assert view.zoom == initial + 1
+    send(native.ZoomNativeGesture, -0.26)
+    send(native.EndNativeGesture)
+    assert view.zoom == initial and view.center == SITE
+    assert not view.targets
 
 
 def test_light_map_preview_without_radio(window):
@@ -1192,6 +1227,14 @@ def test_lynx_snapshot_over_status_channel(window, monkeypatch):
     assert "36.09 V" in panel.values["Battery pack"]
     assert panel.rows["E-stop"].text() == "Active"
     assert not w.start.isEnabled()
+    w.health_details.click()
+    assert panel.isRowHidden(panel.rows["Charger"].row())
+    w.copy_health.click()
+    lines = QApplication.clipboard().text().splitlines()
+    assert len(lines) == len(panel.rows) + 2
+    assert any(line.startswith("Lynx\tCharger\tCharging\t") and line.endswith("4.45 A") for line in lines)
+    assert any("Motor read" in line for line in lines)
+    assert panel.isVisible() and panel.isRowHidden(panel.rows["Charger"].row())
     panel.observed["Charger"] -= 9
     panel.display("Radio ready", msg)
     assert panel.rows["Charger"].text() == "Stale" and panel.values["Charger"] == "—"
@@ -1212,3 +1255,231 @@ def test_lynx_snapshot_over_status_channel(window, monkeypatch):
     panel.reset_observations()
     panel.display("Disconnected", None)
     assert panel.values["Battery pack"] == "—"
+
+
+def test_router_map_only(window):
+    w = window
+    panel = w.health_panel
+    status = w.codec.types["FieldStatus"]
+    msg = status(w.codec.stamp(), "", "", "idle", "", 48, 1, False, 2, 0)
+    now = time.time_ns()
+    age = panel.item(panel.rows["GNSS"].row(), 2)
+    panel.display("Radio ready", msg, now/1e9)
+    assert panel.rows["GNSS"].text() == "Position only"
+    assert age.text() == "Just now"
+    panel.display("Radio ready", msg)
+    assert panel.rows["GNSS"].text() == "No report" and age.text() == "—"
+    panel.lynx_sample({"g": [2, 9, 87, 182, 51]}, now)
+    panel.display("Radio ready", msg)
+    assert panel.rows["GNSS"].text() == "Waiting for fix"
+    panel.display("Radio ready", msg, now/1e9)
+    assert panel.rows["GNSS"].text() == "Map only"
+    assert age.text() == "Just now"
+    assert panel.values["GNSS"] == "RUTM50 · 9 sat · HDOP 0.87 · 18.2 m MSL · 0.51 m/s"
+    msg.health = 3 << status.GNSS
+    panel.display("Radio ready", msg, now/1e9)
+    assert panel.rows["GNSS"].text() == "Unhealthy" and age.text() == "—"
+    msg.health = 0
+    panel.lynx_sample({"g": [2, 9, 87, 182, 51]}, now - 9_000_000_000)
+    panel.display("Radio ready", msg, now/1e9)
+    assert panel.rows["GNSS"].text() == "Stale"
+    for row, label in [([0], "No stream"), ([1], "No fix"), ([4], "Stale fix"),
+                       ([5], "Input offline"), ([6], "RMC only"), ([7], "GGA only"),
+                       ([2, True, 87, 182, 51], "Invalid data")]:
+        panel.lynx_sample({"g": row}, now)
+        panel.display("Radio ready", msg)
+        assert panel.rows["GNSS"].text() == label
+    panel.display("Link lost", None)
+    assert not panel.router
+
+
+def test_health_cell_copy(window):
+    window.health_details.click()
+    panel = window.health_panel
+    toggle, summary, _ = panel.categories["Lynx"]
+    toggle.click()
+    row = panel.rows["GNSS"].row()
+    panel.item(row, 3).setText("8 sat · HDOP 0.80 · 25.0 m MSL")
+    QApplication.processEvents()
+
+    def copy(widget, pos, expected, refresh=None):
+        event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, widget.mapToGlobal(pos))
+        QApplication.sendEvent(widget, event)
+        menu = QApplication.activePopupWidget()
+        assert menu and [a.text() for a in menu.actions()] == ["Copy"]
+        if refresh:
+            refresh()
+        QTest.keyClick(menu, Qt.Key.Key_Down)
+        QTest.keyClick(menu, Qt.Key.Key_Return)
+        assert QApplication.clipboard().text() == expected
+
+    copy(toggle, toggle.rect().center(), "Lynx")
+    assert toggle.isChecked()
+    for cell in [summary, *(panel.item(row, col) for col in range(4))]:
+        panel.scrollToItem(cell)
+        copy(panel.viewport(), panel.visualItemRect(cell).center(), cell.text().strip(),
+             (lambda: cell.setText("updated")) if cell.column() == 3 else None)
+
+
+def test_field_angles_are_independent(window, monkeypatch):
+    w = window
+    now = time.time_ns()
+    monkeypatch.setattr(time, "time", lambda: now / 1e9)
+    sample = {"i": [0, 0, -1558], "o": [0, 0, 230, 60],
+              "g": [2, 9, 87, 182, 60], "cog": 1200}
+    w.health_panel.lynx_sample(sample, now - 2 * 10**9)
+    w.update_location(True)
+    assert "-155.8° local · 2 s ago" in w.imu_yaw.text()
+    assert w.gnss_course.text().endswith("—")
+    monkeypatch.setattr(w.track, "current", lambda: (40, -83, None))
+    w.update_location(True)
+    assert "120.0° true" in w.gnss_course.text()
+    assert w.runway.robot == (40, -83, None)
+    w.update_location(False)
+    assert all(label.text().endswith("—") for label in (w.imu_yaw, w.gnss_course))
+    for bad in ({"i": [0, 0, None], "cog": True}, {"i": [], "cog": 3600},
+                {"g": [2, 9, 87, 182, 0], "cog": 500}, {}):
+        w.health_panel.lynx_sample(bad, now)
+        w.update_location(True)
+        assert all(label.text().endswith("—") for label in (w.imu_yaw, w.gnss_course))
+    w.health_panel.lynx_sample(sample, now - 8 * 10**9)
+    w.update_location(True)
+    assert all(label.text().endswith("—") for label in (w.imu_yaw, w.gnss_course))
+    monkeypatch.setattr(w.track, "current", lambda: (40, -83, 90.0))
+    w.health_panel.lynx_sample(sample, now)
+    w.update_location(True)
+    assert "90.0° true" in w.robot_caption.text()
+    assert w.runway.robot == (40, -83, 90.0)
+
+
+def test_zoom_controls_and_workspace_layout(window):
+    w = window
+    for width, height in ((1024, 680), (1440, 900)):
+        w.resize(width, height)
+        QApplication.processEvents()
+        assert w.width() == width and w.height() == height
+        assert w.sidebar.geometry().left() > w.tabs.geometry().right()
+        assert w.runway.height() >= 195
+        assert w.empty_targets.isVisible()
+        for widget in (w.imu_yaw, w.gnss_course, w.link, w.field_button, w.sim_button):
+            assert widget.isVisible() and widget.width() >= widget.minimumSizeHint().width()
+
+    def zoom(panel, name):
+        button, = (b for b in panel.findChildren(QPushButton, "zoom")
+                   if b.accessibleName() == name)
+        assert button.isVisible() and button.isEnabled()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+    level = w.runway.zoom
+    zoom(w.field_map, "Map · Zoom in")
+    assert w.runway.zoom == level + 1
+    zoom(w.field_map, "Map · Zoom out")
+    assert w.runway.zoom == level and not w.draft and w.radio is None
+    panel = w.fsm_panel
+    w.tabs.setCurrentWidget(panel)
+    QApplication.processEvents()
+    scale = panel.chart.transform().m11()
+    zoom(panel, "Diagram · Zoom in")
+    assert panel.chart.transform().m11() > scale
+    zoom(panel, "Diagram · Zoom out")
+    assert panel.chart.transform().m11() == pytest.approx(scale)
+    panel.fit.click()
+    assert not panel.chart.manual_zoom and not panel.follow.isChecked()
+    w.sim_button.click()
+    w.tabs.setCurrentWidget(w.map_page)
+    assert w.sim_view.isVisible() and not w.runway.isVisible()
+    assert w.runway.zoom == level
+
+
+def test_preferences_and_view_menu(window, tmp_path):
+    w = window
+    w.settings = gs.QSettings(str(tmp_path / "test.ini"), gs.QSettings.Format.IniFormat)
+    w.follow.setChecked(False)
+
+    def save_follow():
+        dialog = QApplication.activeModalWidget()
+        dialog.findChild(gs.QCheckBox).setChecked(True)
+        dialog.accept()
+
+    QTimer.singleShot(0, save_follow)
+    w.preferences()
+    assert w.settings.value("follow", type=bool) and w.follow.isChecked()
+    view = next(a.menu() for a in w.menuBar().actions() if a.text() == "&View")
+    for index, action in enumerate(view.actions()[:3]):
+        action.trigger()
+        assert w.tabs.currentIndex() == index
+    w.follow.setChecked(False)
+    view.actions()[-1].trigger()
+    assert w.tabs.currentWidget() == w.map_page and w.follow.isChecked()
+
+
+def test_tools_and_help_actions(window, monkeypatch):
+    w = window
+    menus = {a.text(): a.menu() for a in w.menuBar().actions()}
+    tools = {a.text(): a for a in menus["&Tools"].actions()}
+    tools["Radio connection…"].trigger()
+    assert w.radio_dialog.isVisible()
+    monkeypatch.setattr(gs.list_ports, "comports", lambda: [
+        SimpleNamespace(vid=None, device="system"),
+        SimpleNamespace(vid=1, device="USB radio"),
+    ])
+    w.port.setCurrentText("custom")
+    w.refresh.click()
+    assert w.port.itemText(0) == "USB radio" and w.port.currentText() == "custom"
+    w.radio_dialog.reject()
+    tools["Run Tests…"].trigger()
+    tests = w.tests_dialog
+    assert tests.isVisible()
+    tests.reject()
+    tools["Run Tests…"].trigger()
+    assert w.tests_dialog is tests and tests.isVisible()
+    tests.reject()
+    messages = []
+    for method in ("information", "about"):
+        monkeypatch.setattr(QMessageBox, method, lambda _, title, body: messages.append((title, body)))
+    for action in menus["&Help"].actions():
+        action.trigger()
+    assert messages[0][0] == "Operator guide"
+    assert w.build in messages[1][1]
+    assert w.feedback.text() == "Diagnostics copied."
+    assert w.radio is None
+
+
+def test_recording_file_actions(window, tmp_path, monkeypatch):
+    w = window
+    journal = Journal(tmp_path)
+    journal.log("connect", "test")
+    journal.start -= 10
+    journal.log("disconnect", "test")
+    journal.close()
+    w.log_folder = journal.folder
+    w.tick()
+    opened = []
+    monkeypatch.setattr(gs.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    w.open_logs.action.trigger()
+    assert opened == [str(journal.folder)]
+    dest = tmp_path / "export.zip"
+    monkeypatch.setattr(gs.QFileDialog, "getSaveFileName", lambda *a: (str(dest), ""))
+    w.export_action.trigger()
+    assert dest.is_file()
+    monkeypatch.setattr(gs.QFileDialog, "getOpenFileName",
+                        lambda *a: (str(journal.folder / "events.jsonl"), ""))
+    results = []
+
+    def playback():
+        dialog = QApplication.activeModalWidget()
+        try:
+            dialog.speed.setCurrentIndex(3)
+            dialog.play.click()
+            results.append((dialog.timer.isActive(), dialog.speed.currentData()))
+            buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+            for name in ("+5 s", "-1 s", "+1 s", "-5 s"):
+                buttons[name].click()
+                results.append(dialog.slider.value())
+        finally:
+            dialog.reject()
+
+    QTimer.singleShot(0, playback)
+    w.open_recording_action.trigger()
+    assert results == [(True, 5), 5000, 4000, 5000, 0]
+    assert w.radio is None

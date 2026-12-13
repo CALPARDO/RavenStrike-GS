@@ -43,7 +43,7 @@ class GroundTrack(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#f1f6f5"))
+        p.fillRect(self.rect(), QColor("#f3f7fb"))
         west, east, south, north = self.bounds
         scale = min(
             (self.width() - 110) / max(1, east - west), (self.height() - 80) / max(1, north - south)
@@ -58,7 +58,7 @@ class GroundTrack(QWidget):
             )
 
         origin = project(0, 0)
-        p.setPen(QPen(QColor("#dbe7e4"), 1))
+        p.setPen(QPen(QColor("#dbe5f0"), 1))
         for x in range(math.floor(west) - 4, math.ceil(east) + 5):
             px = round(project(x, 0).x())
             p.drawLine(px, 0, px, self.height())
@@ -118,6 +118,8 @@ class DemoReplay(QDialog):
         self.setWindowTitle("RavenStrike | Demo replay")
         self.resize(640, 430)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
         title = QLabel("Recorded mission")
         title.setObjectName("heading")
         layout.addWidget(title)
@@ -134,8 +136,10 @@ class DemoReplay(QDialog):
         row = QHBoxLayout()
         layout.addLayout(row)
         self.play = QPushButton("Pause")
+        self.play.setObjectName("primary")
         row.addWidget(self.play)
         self.time = QLabel()
+        self.time.setObjectName("clock")
         row.addStretch()
         row.addWidget(self.time)
         self.clock = QElapsedTimer()
@@ -187,9 +191,12 @@ class SimulationView(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
         self.phase = QLabel()
         self.phase.setObjectName("heading")
         self.detail = QLabel()
+        self.detail.setObjectName("muted")
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.phase)
         layout.addWidget(self.detail)
@@ -197,6 +204,7 @@ class SimulationView(QWidget):
         self.plot = GroundTrack({"fixes": [], "target": (0, 0), "target_time": math.inf})
         layout.addWidget(self.plot, 1)
         legend = QHBoxLayout()
+        legend.setSpacing(12)
         for text, color in (("━  Traveled", "#14756a"), ("●  Active FOD", "#98521f"),
                             ("○  Assigned FOD", "#53636d"), ("■  Obstacle", "#896e46")):
             item = QLabel(text)

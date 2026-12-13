@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import (
+    QEvent,
     QPointF,
     QProcess,
     QRect,
@@ -73,6 +74,7 @@ def obstacle_point(painter, pt):
 
 
 class RunwayMap(QWidget):
+    PINCH_PER_LEVEL = 0.50
     pointPicked = Signal(float, float)
     targetPicked = Signal(str)
     panned = Signal()
@@ -91,6 +93,7 @@ class RunwayMap(QWidget):
         self.tracks = MapTracks()
         self.preview_location = self.drag = None
         self.drag_moved = False
+        self._pinch = 0.0
         self.zoom = SITE_ZOOM
         self.targets = {}
         self.target_name = TargetNames()
@@ -288,6 +291,26 @@ class RunwayMap(QWidget):
             self.initial_view = False
             self.zoom = max(3, min(24, self.zoom + steps))
             self.update()
+
+    def event(self, event):
+        if event.type() == QEvent.Type.NativeGesture:
+            gesture = event.gestureType()
+            native = Qt.NativeGestureType
+            if gesture in (native.BeginNativeGesture, native.EndNativeGesture):
+                self._pinch = 0.0
+            elif gesture == native.ZoomNativeGesture:
+                # macOS sends many small magnification deltas per pinch.
+                # Keep the remainder between whole tile zoom steps.
+                self._pinch += event.value()
+                steps = math.trunc(self._pinch / self.PINCH_PER_LEVEL)
+                if steps:
+                    self._pinch -= steps * self.PINCH_PER_LEVEL
+                    self.change_zoom(steps)
+            else:
+                return super().event(event)
+            event.accept()
+            return True
+        return super().event(event)
 
     def wheelEvent(self, event):
         if event.angleDelta().y():

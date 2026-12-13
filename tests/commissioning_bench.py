@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from commissioning import LED_TESTS
 import radio
 from gs import Window
 
@@ -43,7 +44,7 @@ try:
     for key, (item, info, _) in d.rows.items():
         status = item.text(1)
         print(f"{key}: {status} ({item.text(2)}) · {info.text(0)}", flush=True)
-        assert status == expected.get(key, "Hardware Unavailable")
+        assert status == ("Not Run" if key in LED_TESTS else expected.get(key, "Hardware Unavailable"))
     step = Path(sys.argv[1]).parent / "health-step"
     for stimulus, gnss_status in (("healthy", "Passed"), ("fault", "Failed")):
         step.write_text(stimulus)

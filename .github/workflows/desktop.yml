@@ -51,8 +51,13 @@ jobs:
       - name: Build desktop application
         run: |
           git rev-parse --short=12 HEAD > BUILD_ID
+          icon=assets/ravenstrike.png
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            icon="$RUNNER_TEMP/ravenstrike-macos.png"
+            python -c 'import sys, appearance; sys.exit(not appearance.macos_icon().save(sys.argv[1]))' "$icon"
+          fi
           python -m PyInstaller --noconfirm --windowed --onedir --name RavenStrike-GS \
-            --icon assets/ravenstrike.png --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
+            --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
             --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
       - name: Smoke-test packaged application

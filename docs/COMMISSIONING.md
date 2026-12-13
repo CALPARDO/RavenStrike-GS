@@ -2,7 +2,7 @@
 
 Open **Tools → Run Tests…**. Run a single check, a category or **Run all safe tests**. Expand a test to read the observation. The window shows elapsed duration and the Eastern time of execution. **Cancel** or closing the window stops the batch. The GS writes results to the connected session’s `events.jsonl` and `console.log`.
 
-Remote checks always observe the Jetson’s field domain, including while the Simulation tab is open. Keep the robot immobilized during initial commissioning. These checks read data and query services. They issue no base motion, manipulation, E-stop release, session-start or radio configuration commands.
+Read-only remote checks always observe the Jetson’s field domain, including while the Simulation tab is open. Keep the robot immobilized during initial commissioning. These checks read data and query services. They issue no base motion, manipulation, E-stop release, session-start or radio configuration commands.
 
 | Category | Evidence for a pass |
 | --- | --- |
@@ -29,3 +29,19 @@ bash tests/bench.sh /path/to/RavenStrike-UGV diagnostics
 This bench runs the actual GS, serial bridge protocol, ROS gateway and field supervisor in a loopback namespace. Its paired virtual serial ports have hardware flow control disabled. It checks valid desktop and Jetson results alongside explicit unavailability on an empty field domain. A second phase injects healthy and faulty ROS telemetry and exercises the same path. Physical RF, router, ZED, UR and Lynx commissioning require their respective devices.
 
 For interpretation of the source interfaces, see the [Stereolabs depth API](https://docs.stereolabs.com/docs/development/zed-sdk/modules/depth-sensing/using-the-api), [robot_localization GNSS integration](https://github.com/cra-ros-pkg/robot_localization/blob/rolling-devel/doc/integrating_gps.rst) and the [Universal Robots ROS 2 driver](https://github.com/UniversalRobots/Universal_Robots_ROS2_Driver/tree/3.9.0).
+
+
+## On-board LEDs
+
+Park the Lynx, select **Field**, and open **Tools → Run Tests → On-board LEDs · factory patterns**. Click **Play** on a single row. No category or batch button plays an animation. The supervisor requires standby, idle state, a live lease and fresh stationary odometry.
+
+| Pattern | Duration | What to look for |
+| --- | --- | --- |
+| Left sweep | 6 s | Factory left indicator on both left segments |
+| Right sweep | 6 s | Factory right indicator on both right segments |
+| Goal achieved | 4 s | Factory success animation on the front and rear |
+| Goal failed | 4 s | Factory failure animation on the front and rear |
+
+These previews use the existing Lynx lights service. They leave mission state, brightness and controller configuration unchanged. **Accepted** confirms that the controller accepted a request. Verify the pixels by eye. The controller can queue effects behind other alerts. Cancel stops waiting for a reply. A dispatched one-shot can finish after the window closes.
+
+Run `bash tests/bench.sh /path/to/ugv-health-preview led` on Linux to test the GS, radio framing and ROS request with an isolated fake controller.

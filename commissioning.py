@@ -1,4 +1,4 @@
-"""Operator-initiated commissioning checks. At most one read-only probe in flight."""
+"""Operator-initiated commissioning checks. At most one check in flight."""
 import gzip
 import json
 import tempfile
@@ -24,6 +24,13 @@ from PySide6.QtWidgets import (
 from display import eastern
 from station import Journal
 
+LED_TESTS = {
+    "led-left": ("Left sweep · 6 s", "Factory pattern on the left front and rear segments."),
+    "led-right": ("Right sweep · 6 s", "Factory pattern on the right front and rear segments."),
+    "led-achieved": ("Goal achieved · 4 s", "Preview the factory success lights on the front and rear. Mission state stays unchanged."),
+    "led-failed": ("Goal failed · 4 s", "Preview the factory failure lights on the front and rear. Mission state stays unchanged."),
+}
+
 CHECKS = {
     "Ground station": [
         ("codec", "Radio message codec", "Round-trip a real application message through the installed Jazzy CDR schema."),
@@ -32,7 +39,7 @@ CHECKS = {
     ],
     "Jetson and network": [
         ("resources", "Memory and storage", "Measure available RAM and workspace disk space on the Jetson."),
-        ("router", "RUTX50 LAN", "Send one ICMP echo from the Jetson to its configured router address."),
+        ("router", "RUTM50 LAN", "Send one ICMP echo from the Jetson to its configured router address."),
     ],
     "Lynx and localization": [
         ("battery", "Battery telemetry", "Read a new timestamped platform battery percentage."),
@@ -55,8 +62,8 @@ CHECKS = {
         ("clean", "Cleaning action interface", "Query the cleaning action for an unissued goal ID and verify the protocol reply."),
     ],
 }
-STATUS = {"P": "Passed", "F": "Failed", "S": "Skipped", "U": "Hardware Unavailable"}
-COLORS = {"Passed": "#16634d", "Failed": "#a73030", "Running": "#1756a2",
+STATUS = {"A": "Accepted", "P": "Passed", "F": "Failed", "S": "Skipped", "U": "Hardware Unavailable"}
+COLORS = {"Accepted": "#1756a2", "Passed": "#16634d", "Failed": "#a73030", "Running": "#1756a2",
           "Hardware Unavailable": "#7d5312", "Skipped": "#5c6571", "Not Run": "#687582"}
 
 
@@ -98,7 +105,13 @@ class CommissioningDialog(QDialog):
         self.active = self.request = None
         self.started = 0.
         layout = QVBoxLayout(self)
-        self.hint = QLabel("Remote checks read the field ROS domain. The isolated simulation has its own test suite.")
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        title = QLabel("Run tests")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+        self.hint = QLabel("Batch checks are read-only. LED Play controls the parked Lynx once in Field standby. Check the lights visually.")
+        self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         self.tree = QTreeWidget()
@@ -110,13 +123,16 @@ class CommissioningDialog(QDialog):
         for col in range(1, 5):
             self.tree.header().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.tree, 1)
-        for group, checks in CHECKS.items():
+        categories = dict(CHECKS)
+        categories["On-board LEDs · factory patterns"] = [(key, *spec) for key, spec in LED_TESTS.items()]
+        for group, checks in categories.items():
             parent = QTreeWidgetItem(self.tree, [group])
             font = parent.font(0)
             font.setBold(True)
             parent.setFont(0, font)
             keys = [key for key, _, _ in checks]
-            self.run_button(parent, "Run category tests", keys)
+            if keys[0] not in LED_TESTS:
+                self.run_button(parent, "Run category tests", keys)
             for key, title, desc in checks:
                 item = QTreeWidgetItem(parent, [title, "Not Run", "—", "—"])
                 item.setToolTip(0, desc)
@@ -124,7 +140,7 @@ class CommissioningDialog(QDialog):
                 info.setFirstColumnSpanned(True)
                 info.setToolTip(0, desc)
                 self.rows[key] = (item, info, desc)
-                self.run_button(item, "Run", [key])
+                self.run_button(item, "Play" if key in LED_TESTS else "Run", [key])
             parent.setExpanded(group == "Ground station")
         bar = QHBoxLayout()
         self.summary = QLabel("Choose a test or run a category.")
@@ -135,7 +151,7 @@ class CommissioningDialog(QDialog):
         bar.addWidget(self.cancel_button)
         self.run_all = QPushButton("Run all safe tests")
         self.run_all.setObjectName("primary")
-        self.run_all.clicked.connect(lambda: self.start(list(self.rows)))
+        self.run_all.clicked.connect(lambda: self.start([k for k in self.rows if k not in LED_TESTS]))
         self.buttons.append(self.run_all)
         bar.addWidget(self.run_all)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -148,6 +164,8 @@ class CommissioningDialog(QDialog):
 
     def run_button(self, item, name, keys):
         button = QPushButton(name)
+        button.setObjectName("testAction")
+        button.setAutoDefault(False)
         button.setAccessibleName(f"{name} · {item.text(0)}")
         button.clicked.connect(lambda checked=False: self.start(keys))
         self.tree.setItemWidget(item, 4, button)
@@ -155,6 +173,8 @@ class CommissioningDialog(QDialog):
 
     def start(self, keys):
         if self.timer.isActive() or not keys:
+            return
+        if len(keys) > 1 and any(key in LED_TESTS for key in keys):
             return
         self.pending.extend(keys)
         for button in self.buttons:
@@ -203,7 +223,13 @@ class CommissioningDialog(QDialog):
             elif not self.ready():
                 self.complete("Hardware Unavailable", "A leased radio link and fresh Jetson supervisor status are required.")
             else:
-                self.send("diagnose")
+                if key in LED_TESTS:
+                    if self.owner.simulation or self.owner.field_busy():
+                        self.complete("Skipped", "Switch to Field with no active session to play an LED pattern.")
+                        return
+                    self.send("led-test")
+                else:
+                    self.send("diagnose")
         except Exception as exc:  # noqa: BLE001 - record third-party codec and serial errors per check
             self.complete("Failed", str(exc))
 
@@ -215,7 +241,7 @@ class CommissioningDialog(QDialog):
         except (ValueError, TypeError, RecursionError):
             return
         if (request == self.request and key == self.active and isinstance(code, str)
-                and code in STATUS and isinstance(detail, str) and 0 < len(detail) <= 150):
+                and code in STATUS and (code != "A" or key in LED_TESTS) and isinstance(detail, str) and 0 < len(detail) <= 150):
             self.complete(STATUS[code], detail)
 
     def show_status(self, item, state):
@@ -245,7 +271,10 @@ class CommissioningDialog(QDialog):
                     self.send("cancel-check")
                 except (OSError, ValueError, RuntimeError):
                     pass  # The supervisor also expires each individual probe after four seconds.
-            self.complete("Skipped", "Canceled by operator.")
+            note = "Canceled by operator."
+            if self.active in LED_TESTS:
+                note += " An already dispatched pattern will finish automatically."
+            self.complete("Skipped", note)
         for key in self.pending:
             item, info, _ = self.rows[key]
             self.show_status(item, "Skipped")

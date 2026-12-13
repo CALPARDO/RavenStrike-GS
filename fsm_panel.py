@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from appearance import zoom_controls
 from display import eastern
+
 
 # Group fast decision states by activity. The exact controller state is always shown.
 PHASES = {
@@ -147,6 +149,7 @@ class FsmPanel(QWidget):
             for state in states
         }
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
         self.current = QLabel()
         self.current.setObjectName("heading")
         self.detail = QLabel()
@@ -162,8 +165,12 @@ class FsmPanel(QWidget):
         self.follow.setToolTip("Center the reported state. Clear to see the whole flowchart.")
         bar.addWidget(self.follow)
         bar.addStretch()
-        bar.addWidget(QLabel("Dashed arrows · interrupts"))
+        legend = QLabel("Dashed arrows · interrupts")
+        legend.setObjectName("muted")
+        bar.addWidget(legend)
+        bar.addSpacing(6)
         self.chart = Flowchart()
+        zoom_controls(bar, lambda step: self.chart.zoom_by(1.25 ** step), "Diagram")
         self.fit = QPushButton("Fit diagram")
         self.fit.clicked.connect(self.fit_diagram)
         bar.addWidget(self.fit)
