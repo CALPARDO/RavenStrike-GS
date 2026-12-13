@@ -296,7 +296,11 @@ def test_review_follows_current_evidence_and_keeps_original_resolution(
     receive("after", "after", raw)
     QApplication.processEvents()
     assert w.size().toTuple() == (1366, 768)
-    assert w.approve.mapTo(w, w.approve.rect().bottomRight()).y() < w.height()
+    # The window manager positions the modal independently of the main window.
+    button_rect = w.approve.rect()
+    button_rect.moveTopLeft(w.approve.mapTo(w.review_page, button_rect.topLeft()))
+    assert w.review_page.rect().contains(button_rect)
+    assert w.review_page.height() <= w.height()
     assert (
         w.review_page.isVisible() and w.tabs.currentWidget() == w.map_page and w.approve.isEnabled()
     )
