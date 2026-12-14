@@ -35,11 +35,17 @@ python3 -m venv .venv
 .venv/bin/python gs.py
 ```
 
-1. Plug in the GS USB radio. Click the link indicator in the header, select its port, and click **Connect**. **Ready** requires a compatible peer and a heartbeat warm-up. One application owns each radio.
+1. Click **Connect…** in the header. Choose **Radio** and a USB serial port, or choose **Tailscale** for the Lynx Jetson at `100.64.0.13`. Click **Connect** and wait for **Radio ready** or **Tailscale ready**. The Tailscale option requires an approved GS address on Jetson and a confirmed heartbeat.
 2. Choose **Start session**. Enter the robot callsign, area ID and surveyed home pose in the robot's map frame (metres and heading in degrees). Confirm the UGV acknowledges the session. Both endpoint clocks need to be synchronized.
 3. Choose **Mission → Add FOD** or right-click an empty map location and choose **Add FOD here…**. Right-click a marker to inspect it. Both menus offer **Copy coordinates** and **Center here**. Enter WGS84 latitude, longitude and ellipsoid altitude. **Preview on map** centers the draft pin. **Send FOD** sends one location. The current form uses hazard level 1 and map yaw 0 radians. The queue and active ID come from UGV status. The map labels GS-submitted coordinates in blue and highlights the reported active target in orange when its coordinates are known. The first fresh UGV fix centers the map unless the operator already chose a view. A dark arrow shows the robot’s true heading, and a dot means only position is available. **Locate UGV** recenters after panning. After 3 s without a fresh fix, or on link loss, the arrow becomes a dashed last-fix marker. The map caption gives the fix time in US Eastern time. The blue dashed line shows the remaining Nav2 route. Fresh GPS fixes retire passed waypoints in order. A new plan replaces the old one, and clearing the teal GPS trail leaves route progress intact. A map outage leaves radio controls available.
 4. Choose **Scanning complete** after sending the last task. For each review, match the active ID to the preview. Choose **Approve removal** or **Clean again** for an after-image. For a not-found image choose **Continue** or **Search again**. A cycle-complete token offers **Continue** and records removal as unverified. The UGV decides the outcome and any applicable timeouts.
 5. **Pause mission** holds the queue. Navigation cancels its active goal and confirms the base has stopped. An in-progress cleaning stroke or reposition finishes before a pause. **Continue mission** resumes the same session. The main **Stop mission** button immediately withdraws autonomous motion permission, requests cancellation and ends the session once the controller confirms the stop. Unfinished targets are logged as aborted. On a peer without fresh controller capabilities, the primary button uses the existing halt-in-place command. The arrow offers **Return to base**, **Scanning complete**, and **Trigger Lynx base E-stop** if the service is available. Triggering the base E-stop is a separate latched operation. Commission the physical base and arm safety circuits before field use.
+
+## Switching connections
+
+One station at a time can use the gateway. Both tabs carry the same v8 mission messages. Modem settings and the RF terminal remain radio-only. There is no automatic failover.
+
+End the mission before changing links. Disconnect the active station, wait three seconds, then connect on the new link. A second Tailscale station sees **Jetson busy**. A radio station gets no reply while Tailscale is active. Disconnect any waiting station before retrying. If a connection drops, check the robot's state before resuming work.
 
 ## Radio maintenance
 

@@ -202,7 +202,7 @@ class RadioTool(QDialog):
         grid.setContentsMargins(18, 18, 18, 18)
         grid.setSpacing(10)
         self.readings = {}
-        for i, title in enumerate(("Connection", "Serial traffic", "Total sent", "Total received",
+        for i, title in enumerate(("Connection", "Link traffic", "Total sent", "Total received",
                                    "GS transmit budget", "Command ACK", "Retries", "Exhausted")):
             card = QFrame()
             card.setObjectName("card")
@@ -213,7 +213,7 @@ class RadioTool(QDialog):
             layout.addWidget(value)
             self.readings[title] = value
             grid.addWidget(card, i // 2, i % 2)
-        grid.addWidget(note("Serial totals include framing and control messages. ACK measures queue to "
+        grid.addWidget(note("Totals include bridge framing and control messages. ACK measures queue to "
                             "peer acknowledgement. Exhausted counts messages that ran out of retries."), 4, 0, 1, 2)
         self.editors = [Editor(i, self.summary) for i in range(2)]
         for side, editor in zip(SIDES, self.editors):
@@ -285,7 +285,10 @@ class RadioTool(QDialog):
         busy = self.worker is not None
         offline = bool(port and not active and not busy)
         configuring = self.tabs.currentIndex() != 0
-        self.port_label.setText(f"{port or 'No port selected'}    ·    460800 baud    ·    RTS/CTS")
+        if getattr(self.owner.radio, "network", False) and not configuring:
+            self.port_label.setText("Lynx Jetson    ·    Tailscale")
+        else:
+            self.port_label.setText(f"{port or 'No port selected'}    ·    460800 baud    ·    RTS/CTS")
         self.files.setVisible(backup_folder().is_dir())
         self.match.setVisible(configuring and bool(self.radios))
         self.match.setEnabled(False)

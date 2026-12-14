@@ -67,7 +67,7 @@ class EventButton(QToolButton):
 
 class StatusStrip(QFrame):
     sections = {
-        "traffic": "Radio traffic",
+        "traffic": "Link traffic",
         "ack": "Command acknowledgement",
         "pc": "Lynx computer",
         "speed": "Odometry speed",
@@ -201,7 +201,7 @@ class StatusStrip(QFrame):
             self.buttons["traffic"].setIcon(traffic_icon(self.history))
             self.buttons["traffic"].setText(f"  ↑ {up:.1f}   ↓ {down:.1f} kbps")
         ack = "—"
-        if self.ack and 0 <= time.time() - self.ack[0] < 10 and state == "Radio ready":
+        if self.ack and 0 <= time.time() - self.ack[0] < 10 and state in ("Radio ready", "Tailscale ready"):
             ack = f"{self.ack[1]:.0f} ms"
         self.buttons["ack"].setText("ACK " + ack)
         reliability = engine.reliability
@@ -228,7 +228,7 @@ class StatusStrip(QFrame):
             style = "color: #ad302c; background: #ffebe7;" if recording else ""
             if log.styleSheet() != style:
                 log.setStyleSheet(style)
-            log.setToolTip(("Compressed radio capture on disk" if recording else "Event and console logs")
+            log.setToolTip(("Compressed link capture on disk" if recording else "Event and console logs")
                            + " · Open session folder")
         self.buttons["elapsed"].setText(duration(now - journal.start))
 
@@ -272,7 +272,7 @@ class StatusStrip(QFrame):
         age_text = "" if age is None else (f"{int(age * 1000)} ms" if age < 1 else f"{age:.1f} s")
         age_button = self.buttons["age"]
         age_button.setText(f"UGV {age_text} ago" if age_text else "UGV —")
-        failed = state in ("Link lost", "Port unavailable", "Contract mismatch")
+        failed = state in ("Link lost", "Port unavailable", "Contract mismatch", "Jetson busy", "Tailscale offline")
         alert = failed or (
             self.connected and age is not None and age >= 3)
         color = "color: #94311d; background: #ffebe7;" if alert else ""

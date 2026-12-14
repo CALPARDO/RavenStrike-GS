@@ -142,6 +142,7 @@ class TerminalWindow(QWidget):
         gs = self.gs
         return bool(
             gs.radio
+            and not getattr(gs.radio, "network", False)
             and gs.radio.ready
             and gs.app_fresh()
             and not gs.simulation

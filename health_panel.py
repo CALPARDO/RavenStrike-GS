@@ -309,6 +309,7 @@ class HealthPanel(QTableWidget):
 
     def summary(self):
         levels = {name: row.data(Qt.ItemDataRole.UserRole) for name, row in self.rows.items()}
+        levels[self.categories["Radio"][0].text()] = levels.pop("Radio")
         faults = sorted(name for name, level in levels.items() if level == 3)
         warnings = sorted(name for name, level in levels.items() if level == 2)
         if faults or warnings:
@@ -322,7 +323,7 @@ class HealthPanel(QTableWidget):
             else "Awaiting system status"
         )
 
-    def display(self, link, snap, position_stamp=None):
+    def display(self, link, snap, position_stamp=None, *, network=False):
         if snap is None:
             # A basic status after a gap cannot confirm earlier optional readings.
             self.lynx.clear()
@@ -336,11 +337,24 @@ class HealthPanel(QTableWidget):
             self.observed.pop("Camera", None)
         level = {
             "Radio ready": 1,
+            "Tailscale ready": 1,
+            "Jetson busy": 2,
+            "Tailscale offline": 3,
             "Waiting for Jetson": 2,
             "Link lost": 3,
             "Port unavailable": 3,
             "Contract mismatch": 3,
         }.get(link, 0)
+        transport = "Tailscale" if network else "Radio"
+        toggle = self.categories["Radio"][0]
+        if toggle.text() != transport:
+            toggle.setText(transport)
+            toggle.setAccessibleName(f"{transport} subsystem signals")
+            cell = self.rows["Radio"]
+            title = self.item(cell.row(), 0)
+            title.setText("   " + transport)
+            title.setToolTip(f"Ground station {transport} lease")
+            cell.setToolTip(title.toolTip())
         self.indicate("Radio", level, "Ready" if level == 1 else link or "Disconnected")
         self.indicate("Jetson", 1 if snap else 0, "Reporting" if snap else "Unknown")
         pico = self.pico if snap else None

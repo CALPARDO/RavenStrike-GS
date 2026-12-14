@@ -11,6 +11,7 @@ from rfd_bridge.reliability import CTRL_ACK, CTRL_NACK, unpack_ack
 from rfd_bridge.transport import SerialTransport
 
 from radio_stream import TOPIC, RadioStream
+from tail_link import TailTransport
 from wire import CONTRACT
 
 # The Jetson timestamps the lease when it receives the first heartbeat.
@@ -19,7 +20,7 @@ HEARTBEAT_PERIOD = 0.2
 COMMAND_WARMUP = 1.0 + HEARTBEAT_PERIOD
 
 
-class CaptureTransport(SerialTransport):
+class Capture:
     """Copy observed bytes to a bounded buffer. Serial threads never write to disk."""
 
     def __init__(self, config):
@@ -57,6 +58,14 @@ class CaptureTransport(SerialTransport):
         if self.capturing and HEADER.unpack_from(data)[3] != 3:
             self.observe("tx" if written else "tx_failed", data)
         return written
+
+
+class CaptureTransport(Capture, SerialTransport):
+    pass
+
+
+class NetworkTransport(Capture, TailTransport):
+    pass
 
 
 class FieldEngine(BridgeEngine):
@@ -115,7 +124,8 @@ class FieldEngine(BridgeEngine):
 
 
 class Radio:
-    def __init__(self, port, codec):
+    def __init__(self, port, codec, *, network=False):
+        self.network = network
         self.terminal = None
         self.codec = codec
         self.events = queue.Queue(maxsize=2048)
@@ -124,12 +134,12 @@ class Radio:
         config = load_config(str(CONTRACT / "gs.yaml"), resolve_types=False)
         config.serial.port = port
         config.serial.reconnect = False
-        self.transport = CaptureTransport(config.serial)
+        self.transport = NetworkTransport(config) if network else CaptureTransport(config.serial)
         self.engine = FieldEngine(
             config,
             self.transport,
             self.receive,
-            lambda level, detail: self.event("radio", level=level, detail=detail),
+            lambda level, detail: self.event("tailscale" if network else "radio", level=level, detail=detail.replace("serial ", "Tailscale ", 1) if network else detail),
             event=self.event,
         )
         self.worker = threading.Thread(target=self.run, daemon=True)
@@ -147,6 +157,8 @@ class Radio:
             self.overflow.set()
 
     def open_terminal(self):
+        if self.network:
+            raise ValueError("Radio SSH requires a radio connection.")
         if self.terminal:
             self.terminal.close()
         self.terminal = RadioStream(
@@ -181,7 +193,8 @@ class Radio:
                     self.event("reliability", retransmissions=stats[0], exhausted=stats[1])
                 previous = stats
                 self.ready = (
-                    linked
+                    self.lease_confirmed()
+                    and linked
                     and not self.overflow.is_set()
                     and first_heartbeat is not None
                     and time.monotonic() - first_heartbeat >= COMMAND_WARMUP
@@ -192,14 +205,22 @@ class Radio:
                 return
             self.stop.wait(HEARTBEAT_PERIOD)
 
+    def lease_confirmed(self):
+        if not self.network:
+            return True
+        stamp = self.transport.confirmed_ns
+        if stamp and not 0 <= time.time_ns() - stamp < 1_000_000_000:
+            self.engine.lost = True
+        return self.transport.connected and bool(stamp) and not self.engine.lost
+
     def send(self, topic, msg):
         with self.engine._lock:
-            if not self.ready or not self.engine.check_link() or self.overflow.is_set():
-                raise ValueError("A healthy radio connection is required.")
+            if not self.ready or not self.lease_confirmed() or not self.engine.check_link() or self.overflow.is_set():
+                raise ValueError("A healthy connection is required.")
             queued = time.monotonic_ns()
             mid = self.engine._next_message_id
             if not self.engine.enqueue(self.engine.topics[topic], self.codec.encode(msg)):
-                raise ValueError("Radio transmit queue rejected the command.")
+                raise ValueError("Transmit queue rejected the command.")
             times = self.engine.command_times
             if len(times) >= self.engine.config.link.max_reliable_pending:
                 times.pop(next(iter(times)))

@@ -73,6 +73,7 @@ from lidar import LidarDialog, Reading
 from location import LocationTrack, telemetry_time_ok
 from map_tracks import route_points
 from radio import Radio
+from tail_link import ADDRESS
 from runway_map import RunwayMap
 from session_files import JournalReplay, export_evidence
 from station import Journal, Station
@@ -280,10 +281,10 @@ class Window(QMainWindow):
         self.identity = label("Field console", "headerText")
         bar.addWidget(self.identity)
         self.link = self.button(bar, "Disconnected", lambda: self.radio_dialog.show())
-        self.link.setAccessibleName("Radio connection status and settings")
+        self.link.setAccessibleName("Connection status and settings")
         self.link.setObjectName("link")
         self.link.setIcon(icon("radio"))
-        self.link.setToolTip("Open radio connection settings")
+        self.link.setToolTip("Choose Radio or Tailscale")
         self.record_button = self.button(bar, "Record", self.toggle_record)
         self.stops = QToolButton()
         self.stops.setText("Stop mission")
@@ -301,23 +302,42 @@ class Window(QMainWindow):
         self.settings = QSettings("RavenStrike", "FieldConsole")
         self.draft = None
         self.radio_dialog = QDialog(self)
-        self.radio_dialog.setWindowTitle("Radio connection")
+        self.radio_dialog.setWindowTitle("Connection")
+        self.radio_dialog.setMinimumWidth(370)
         connection = QVBoxLayout(self.radio_dialog)
         connection.setContentsMargins(18, 16, 18, 16)
         connection.setSpacing(12)
-        connection.addWidget(label("Radio connection", "heading"))
-        connection.addWidget(label("Serial port", "field"))
+        self.link_tabs = QTabWidget()
+        connection.addWidget(self.link_tabs)
+        serial_page = QWidget()
+        self.link_tabs.addTab(serial_page, "Radio")
+        serial_layout = QVBoxLayout(serial_page)
+        serial_layout.setContentsMargins(14, 14, 14, 14)
+        serial_layout.addWidget(label("Serial port", "field"))
         self.port = QComboBox()
         self.port.setEditable(True)
         self.port.setMinimumContentsLength(28)
         self.port.setAccessibleName("Radio serial port")
         self.port.lineEdit().setPlaceholderText("Serial port")
-        connection.addWidget(self.port)
+        serial_layout.addWidget(self.port)
+        network_page = QWidget()
+        self.link_tabs.addTab(network_page, "Tailscale")
+        network_layout = QVBoxLayout(network_page)
+        network_layout.setContentsMargins(14, 14, 14, 14)
+        network_layout.addWidget(label(f"Lynx Jetson    ·    {ADDRESS[0]}", "field"))
+        self.network_hint = label("Connect through your Tailscale network.", "muted")
+        network_layout.addWidget(self.network_hint)
+        self.connection_note = label("", "muted")
+        self.connection_note.setWordWrap(True)
+        self.connection_note.hide()
+        connection.addWidget(self.connection_note)
         buttons = QHBoxLayout()
         connection.addLayout(buttons)
         self.refresh = self.button(buttons, "Refresh", self.ports)
         self.connect_button = self.button(buttons, "Connect", self.connect_radio)
         self.connect_button.setObjectName("primary")
+        buttons.insertStretch(1)
+        self.link_tabs.currentChanged.connect(lambda index: self.refresh.setVisible(index == 0))
 
         body = QWidget()
         body.setObjectName("workspace")
@@ -822,7 +842,7 @@ class Window(QMainWindow):
         QMessageBox.information(
             self,
             "Operator guide",
-            "Connect the USB radio from the header. Wait for Radio ready, then start a supervised session.\n\n"
+            "Choose Radio or Tailscale from the header. Wait for the link to be ready before starting a session.\n\n"
             "Use Add FOD or right-click the map and choose Add FOD here. Enter ellipsoid altitude, preview the location and send. Select a marker, target row or target event to inspect its history.\n\n"
             "Finish scanning closes submissions. Review opens automatically. Use Open operator review in the inspector to return to a deferred decision. Abort to base requests a return.\n\n"
             "Open recordings and export evidence from File. Select Simulation in the header to run a seeded Nav2 mission.",
@@ -1150,7 +1170,7 @@ class Window(QMainWindow):
         if pending:
             status = "Waiting for Jetson confirmation"
         elif snap is None:
-            status = (self.status_warning or "Waiting for current Jetson status") if self.radio else "Connect the radio to run a mission."
+            status = (self.status_warning or "Waiting for current Jetson status") if self.radio else "Connect to run a mission."
         elif snap.state == "running":
             status = phase if fresh_sim else "Waiting for simulation telemetry"
         elif snap.state == "failed" and snap.detail == "Unknown app":
@@ -1222,7 +1242,8 @@ class Window(QMainWindow):
         lines = [
             f"RavenStrike GS build {self.build}",
             f"Wire map v{WIRE_MAP_VERSION}",
-            f"Port: {self.port.currentText().strip() or 'none selected'}",
+            (f"Tailscale: jetson ({ADDRESS[0]})" if self.link_tabs.currentIndex() else
+             f"Port: {self.port.currentText().strip() or 'none selected'}"),
             f"Link: {self.link_state}",
             f"Log folder: {self.log_folder or 'no connection yet'}",
         ]
@@ -1352,7 +1373,8 @@ class Window(QMainWindow):
                 return
             self.disconnect()
             return
-        port = self.port.currentText().strip()
+        network = self.link_tabs.currentIndex() == 1
+        port = f"Tailscale · jetson ({ADDRESS[0]})" if network else self.port.currentText().strip()
         if not port:
             raise ValueError("Select the USB radio serial port.")
         root = Path(__file__).resolve().parent
@@ -1370,7 +1392,7 @@ class Window(QMainWindow):
             self.journal.close()
             self.journal = None
             raise ValueError("An update is installing. Reconnect after restart.")
-        self.radio = Radio(port, self.codec)
+        self.radio = Radio(port, self.codec, network=True) if network else Radio(port, self.codec)
         self.station = Station(self.codec, self.radio, self.journal)
         self.app_snapshot = None
         self.status_warning = ""
@@ -1593,7 +1615,7 @@ class Window(QMainWindow):
                         timely = telemetry_time_ok(stamp, now_ns)
                         if self.radio.ready and not timely and not self.app_fresh():
                             warning = ("Jetson status is ahead of the GS clock. Sync both clocks."
-                                       if stamp > now_ns else "Jetson status arrived stale. Check clocks and radio delay.")
+                                       if stamp > now_ns else "Jetson status arrived stale. Check clocks and link delay.")
                             if warning != self.status_warning:
                                 self.status_warning = warning
                                 self.event_line(warning)
@@ -1789,7 +1811,7 @@ class Window(QMainWindow):
         if not ready and tracks.plan:
             if self.journal:
                 try:
-                    self.journal.log("plan_lost", "Radio unavailable")
+                    self.journal.log("plan_lost", "Link unavailable")
                 except OSError as err:
                     self.log_failure(err)
                     return
@@ -1824,19 +1846,27 @@ class Window(QMainWindow):
             bool(self.runway.targets or tracks.fixes or tracks.ahead or points)
         )
         self.demo_button.setEnabled(self.radio is None)
-        callsign = (st.callsign or self.port.currentText()) if ready else ""
+        network = getattr(self.radio, "network", False)
+        callsign = (st.callsign or ("jetson" if network else self.port.currentText())) if ready else ""
         self.identity.setText(
             self.identity.fontMetrics().elidedText(callsign, Qt.TextElideMode.ElideRight, 120)
         )
         self.identity.setToolTip(callsign)
         self.open_recording_action.setEnabled(self.radio is None)
         self.export_action.setEnabled(self.log_folder is not None and self.radio is None)
+        for index in range(2):
+            self.link_tabs.setTabEnabled(index, self.radio is None or index == int(network))
         self.port.setEnabled(self.radio is None)
         self.refresh.setEnabled(self.radio is None)
         state = "Disconnected"
         if self.radio:
-            if ready:
-                state = "Radio ready"
+            if network and self.radio.transport.failure:
+                reason = self.radio.transport.failure
+                state = ("Jetson busy" if reason.startswith("Jetson busy") else
+                         "Contract mismatch" if reason.startswith("Contract mismatch") else
+                         "Tailscale offline" if not self.radio.engine.established else "Link lost")
+            elif ready:
+                state = "Tailscale ready" if network else "Radio ready"
             elif self.radio.engine.lost or self.radio.overflow.is_set():
                 state = "Link lost"
             elif self.radio.engine.port_error:
@@ -1846,7 +1876,7 @@ class Window(QMainWindow):
             else:
                 state = "Waiting for Jetson"
         snap = self.app_snapshot if ready and self.app_fresh() else None
-        health_key = (state, self.app_stamp if snap else None, int(time.monotonic()))
+        health_key = (state, network, self.app_stamp if snap else None, int(time.monotonic()))
         if health_key != self.health_key:
             self.health_key = health_key
             if snap:
@@ -1858,7 +1888,7 @@ class Window(QMainWindow):
                     self.health_panel.values["Mission FSM"] += " · " + self.health_panel.waiting_for
             watch = ("Battery", "E-stop", "Camera", "Charger", "Motor driver")
             before = {name: self.health_panel.rows[name].text() for name in watch}
-            self.health_panel.display(state, snap, self.track.stamp / 1e9 if snap and fix else None)
+            self.health_panel.display(state, snap, self.track.stamp / 1e9 if snap and fix else None, network=network)
             if snap and self.journal:
                 for name in watch:
                     status = self.health_panel.rows[name].text()
@@ -1880,8 +1910,21 @@ class Window(QMainWindow):
                 "Port unavailable": ("#ffe4de", "#96382d"),
                 "Contract mismatch": ("#ffe4de", "#96382d"),
                 "Radio ready": ("#d6f1e8", "#125d4b"),
+                "Tailscale ready": ("#d6f1e8", "#125d4b"),
+                "Jetson busy": ("#fff1cb", "#754b08"),
+                "Tailscale offline": ("#ffe4de", "#96382d"),
             }[state]
-            self.link.setText("Connect radio…" if state == "Disconnected" else state)
+            self.link.setText("Connect…" if state == "Disconnected" else state)
+            note = (self.radio.transport.failure or state) if network else ""
+            if not network and state == "Waiting for Jetson":
+                note = "If another station is connected, disconnect both stations before retrying."
+            self.network_hint.setText("Disconnect before changing links." if network else
+                                      "Connect through your Tailscale network.")
+            self.connection_note.setText(note)
+            self.connection_note.setVisible(bool(note))
+            self.link.setToolTip(note or "Choose Radio or Tailscale")
+            self.connect_button.setText("Disconnect" if self.radio else "Connect")
+            self.radio_dialog.adjustSize()
             self.link.setStyleSheet(f"background: {bg}; color: {fg};")
         self.open_logs.setEnabled(self.log_folder is not None)
         self.start.setText(
@@ -1927,7 +1970,7 @@ class Window(QMainWindow):
                                 else QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.stops.setToolTip("Stop autonomous navigation and cleaning in this session" if can_stop else
                               "Open available stop controls" if can_estop else
-                              "Requires a ready radio link and an accepted field mission")
+                              "Requires a ready link and an accepted field mission")
         recording = bool(self.journal and self.journal.recording)
         self.record_button.setVisible(recording or bool(ready and not self.simulation and self.app_fresh()
                                      and self.app_snapshot.fsm_state == self.app_snapshot.FSM_BRING_UP_SYSTEM))
@@ -1974,7 +2017,7 @@ class Window(QMainWindow):
             if ready and adapter_offline and self.app_fresh() and self.app_snapshot.fsm_state
             else "Waiting for mission adapter"
             if ready and adapter_offline
-            else "Connect the radio to start a session." if not self.radio
+            else "Connect to start a session." if not self.radio
             else "No active session"
         )
         self.status.setToolTip(note or self.status.text())

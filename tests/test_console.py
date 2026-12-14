@@ -169,7 +169,7 @@ def test_missing_serial_port_is_actionable(window, tmp_path):
     assert w.link.text() == "Port unavailable"
     assert not w.start.isEnabled() and not w.submit.isEnabled()
     w.connect_button.click()
-    assert w.link.text() == "Connect radio…" and w.link_state == "Disconnected" and w.open_logs.isEnabled()
+    assert w.link.text() == "Connect…" and w.link_state == "Disconnected" and w.open_logs.isEnabled()
     records = [
         json.loads(line) for line in (w.log_folder / "events.jsonl").read_text().splitlines()
     ]
@@ -1933,3 +1933,51 @@ def test_terminal_keys_and_rendering(window):
     view.feed(b"\r\n" + b"test\r\n" * 80)
     assert view.blockCount() > view.screen.lines and "jetson$" in view.toPlainText()
     view.close()
+
+
+def test_tailscale_connection_choices_and_busy(window, monkeypatch):
+    import serial
+    import socket
+    from ipaddress import ip_network
+    import tail_link
+
+    monkeypatch.setattr(serial, "Serial", lambda *a, **kw: pytest.fail("Opened a physical port"))
+    w = window
+    w.link.click()
+    assert w.link_tabs.currentIndex() == 0 and w.refresh.isVisible()
+    w.port.setCurrentText("preserved")
+    w.link_tabs.setCurrentIndex(1)
+    assert not w.refresh.isVisible()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.settimeout(3)
+        monkeypatch.setattr(tail_link, "ADDRESS", peer.getsockname())
+        monkeypatch.setattr(tail_link, "TAILNET", ip_network("127.0.0.0/8"))
+        w.connect_button.click()
+        request, address = peer.recvfrom(1024)
+        assert request[:4] == b"RS1O" and request[20:] == w.radio.engine.config.topic_hash()
+        assert not w.link_tabs.isTabEnabled(0)
+        assert not w.radio.ready
+        with pytest.raises(ValueError):
+            w.radio.open_terminal()
+        peer.sendto(b"RS1B" + request[4:20], address)
+        w.radio.transport.thread.join(timeout=2)
+        w.tick()
+        assert w.link.text() == "Jetson busy"
+        assert not w.radio.ready and not w.start.isEnabled()
+        w.connect_button.click()
+        assert w.radio is None and w.link_tabs.isTabEnabled(0)
+        assert w.port.currentText() == "preserved"
+
+
+def test_tailscale_requires_confirmed_heartbeat_and_expires(window):
+    r = gs.Radio("jetson", window.codec, network=True)
+    assert not r.lease_confirmed()
+    r.transport.cookie = bytes(16)
+    assert not r.lease_confirmed()
+    r.transport.confirmed_ns = time.time_ns()
+    assert r.lease_confirmed()
+    r.transport.confirmed_ns -= 2_000_000_000
+    assert not r.lease_confirmed() and r.engine.lost
+    r.transport.confirmed_ns = time.time_ns()
+    assert not r.lease_confirmed()

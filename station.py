@@ -56,7 +56,7 @@ class Journal:
         self.record_path = self.folder / ("radio-" + datetime.now(UTC).strftime("%H%M%S-%f") + ".jsonl.gz")
         self.recording = gzip.open(self.record_path, "xt", encoding="utf-8", compresslevel=1)  # noqa: SIM115 - spans Record and Stop
         self.record_start = time.monotonic_ns()
-        self.log("record_start", "GS radio capture started")
+        self.log("record_start", "GS link capture started")
 
     def capture(self, row):
         if self.recording:
@@ -75,7 +75,7 @@ class Journal:
     def stop_recording(self):
         if self.recording:
             try:
-                self.log("record_stop", "GS radio capture stopped")
+                self.log("record_stop", "GS link capture stopped")
             finally:
                 self.recording.close()
                 self.recording = None
@@ -115,7 +115,7 @@ class Station:
 
     def task_ack(self, topic, wire_id, when):
         if topic == 7 and (mission := self.pending_tasks.pop(wire_id, None)):
-            self.record(mission, "Radio ACK", when)
+            self.record(mission, "Tailscale ACK" if getattr(self.radio, "network", False) else "Radio ACK", when)
 
     def accepted(self, mission, when):
         if mission not in self.accepted_tasks and mission not in self.final_reports:
@@ -206,7 +206,7 @@ class Station:
         msg = self.codec.gps(self.session, mission, self.callsign, lat, lon, alt)
         wire_id = self.send(7, msg, "Submitted " + mission)
         self.pending_tasks[wire_id] = mission
-        self.record(mission, "Sent to radio queue")
+        self.record(mission, "Sent to Tailscale queue" if getattr(self.radio, "network", False) else "Sent to radio queue")
         self.targets[mission] = "awaiting UGV"
         return mission
 
