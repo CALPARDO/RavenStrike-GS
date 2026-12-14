@@ -67,15 +67,15 @@ try:
     wait(lambda: w.radio.ready and w.app_fresh())
     w.open_tests()
     dialog = w.tests_dialog
-    for key, delay in (("led-left", 6), ("led-right", 6), ("led-achieved", 4), ("led-failed", 0)):
+    for key, delay in (("led-left", 6), ("led-right", 6), ("led-achieved", 0)):
         item, info, _ = dialog.rows[key]
         dialog.tree.itemWidget(item, 4).click()
         wait(lambda: not dialog.timer.isActive())
         assert item.text(1) == "Accepted", (item.text(1), info.text(0))
         until = time.monotonic() + delay
         wait(lambda: time.monotonic() >= until)
-    assert (port.parent / "led_ids").read_text().splitlines() == ["14", "15", "13", "16"]
-    print("PASS: all four factory LED requests via virtual radios")
+    assert (port.parent / "led_ids").read_text().splitlines() == ["14", "15", "13"]
+    print("PASS: all three factory LED requests via virtual radios")
 finally:
     w.disconnect()
     w.close()

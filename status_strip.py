@@ -129,7 +129,7 @@ class StatusStrip(QFrame):
             button.setText("")
         self.buttons["ack"].setToolTip("Last command queue-to-ACK time · expires after 10 s")
         self.buttons["elapsed"].setToolTip("Time since connection attempt · Open activity")
-        self.buttons["speed"].setToolTip("Odometry velocity · Open subsystem health")
+        self.buttons["speed"].setToolTip("Odometry velocity · Open system health")
         self.buttons["traffic"].setIconSize(QSize(64, 18))
         self.buttons["clock"].setToolTip("US Eastern time · right-click to customize")
         self.buttons["clock"].clicked.connect(lambda: self.menu.popup(

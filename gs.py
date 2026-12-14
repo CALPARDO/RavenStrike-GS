@@ -416,7 +416,7 @@ class Window(QMainWindow):
         self.health_summary.setWordWrap(True)
         self.health_summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         meters.addWidget(self.health_summary, 1)
-        self.health_action = QAction(icon("health"), "Subsystem health", self)
+        self.health_action = QAction(icon("health"), "System health", self)
         self.health_action.setCheckable(True)
         self.health_details = QToolButton()
         self.health_details.setObjectName("healthToggle")
@@ -425,12 +425,12 @@ class Window(QMainWindow):
         meters.addWidget(self.health_details)
 
         drawer = QDialog(self)
-        drawer.setWindowTitle("Subsystem health")
+        drawer.setWindowTitle("System health")
         drawer.resize(860, 620)
         details = QVBoxLayout(drawer)
         details.setContentsMargins(16, 14, 16, 12)
         details.setSpacing(10)
-        details.addWidget(label("Subsystem health", "heading"))
+        details.addWidget(label("System health", "heading"))
         details.addWidget(label("Expand a subsystem for readings. Right-click a cell to copy it.", "muted"))
         self.health_panel = HealthPanel(self.codec.types["FieldStatus"])
         details.addWidget(self.health_panel)
@@ -446,7 +446,7 @@ class Window(QMainWindow):
         self.copy_health_reset = QTimer(drawer)
         self.copy_health_reset.setSingleShot(True)
         self.copy_health_reset.timeout.connect(lambda: self.copy_health.setText("Copy all"))
-        buttons.button(QDialogButtonBox.StandardButton.Close).setAccessibleName("Close subsystem health")
+        buttons.button(QDialogButtonBox.StandardButton.Close).setAccessibleName("Close system health")
         buttons.rejected.connect(drawer.reject)
         drawer.finished.connect(lambda _: self.health_action.setChecked(False))
         details.addWidget(buttons)
@@ -1638,6 +1638,8 @@ class Window(QMainWindow):
                             msg.detail, separator, reply = msg.detail.partition("|d1:")
                             if separator and self.tests_dialog:
                                 self.tests_dialog.reply(reply)
+                            if separator and self.hardware:
+                                self.hardware.power.reply(reply)
                             msg.detail, separator, metadata = msg.detail.partition("|l1:")
                             if separator and len(metadata) <= 512:
                                 try:

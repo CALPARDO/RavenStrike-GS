@@ -528,7 +528,7 @@ def test_health_colors_and_stale_reset(window, monkeypatch):
     panel = window.health_panel
     assert not panel.isVisible() and window.health_summary.text() == "Awaiting system status"
     tools = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Tools")
-    toggle = next(a for a in tools.actions() if a.text() == "Subsystem health")
+    toggle = next(a for a in tools.actions() if a.text() == "System health")
     window.tabs.setCurrentWidget(window.fsm_panel)
     toggle.trigger()
     assert panel.isVisible() and isinstance(panel.window(), QDialog)
@@ -537,7 +537,7 @@ def test_health_colors_and_stale_reset(window, monkeypatch):
     assert not panel.isVisible()
     toggle.trigger()
     close = next(b for b in window.findChildren(QPushButton)
-                 if b.accessibleName() == "Close subsystem health")
+                 if b.accessibleName() == "Close system health")
     QTest.mouseClick(close, Qt.MouseButton.LeftButton)
     assert not panel.isVisible() and not toggle.isChecked()
     window.health_details.click()
@@ -2047,4 +2047,52 @@ def test_hardware_summary_and_transport_guard(window, monkeypatch):
         w.radio.ready = False
         d.refresh()
         assert "AUX · latched" not in dict(d.summary)
+    d.hide()
+
+
+def test_lynx_power_requires_live_confirmed_standby(window, monkeypatch):
+    from collections import deque
+    from unittest.mock import Mock
+    w = window
+    w.open_hardware("Lynx")
+    d = w.hardware
+    sent = []
+    transport = SimpleNamespace(connected=True, confirmed_ns=time.time_ns(), setup_replies=deque(),
+                                inspect=lambda token: sent.append(token) or True)
+    with monkeypatch.context() as patch:
+        patch.setattr(w, "radio", SimpleNamespace(ready=True, network=True, transport=transport))
+        patch.setattr(w, "station", Mock(session=None))
+        patch.setattr(w, "app_fresh", lambda: True)
+        patch.setattr(w, "app_snapshot", SimpleNamespace(state="idle", estop=0))
+        patch.setattr(w, "event_line", Mock())
+        d.refresh()
+        assert sent[-1][-1:] == b"B"
+        state, action = d.power.controls["aux"]
+        assert not action.isEnabled()
+        transport.setup_replies.append(sent[-1]+bytes([0, 1])+b'{"AUX power":"On","Charger enable":"Off"}')
+        d.refresh()
+        assert not action.isEnabled() and state.text() == "On"
+        w.app_snapshot.estop = 1
+        w.health_panel.rows["Charger"].setText("Charging")
+        d.refresh()
+        assert "reports charging" in d.power.note.text()
+        assert "#085427" in state.styleSheet()
+        assert action.isEnabled() and "off" in action.text()
+        patch.setattr(QMessageBox, "warning", lambda *a: QMessageBox.StandardButton.Cancel)
+        action.click()
+        w.station.send.assert_not_called()
+        patch.setattr(QMessageBox, "warning", lambda *a: QMessageBox.StandardButton.Yes)
+        action.click()
+        msg = w.station.send.call_args.args[1]
+        assert msg.operation == "lynx-io" and msg.scenario == "aux-off"
+        assert state.text() == "On" and not action.isEnabled()
+        d.power.reply(json.dumps(["wrong", "aux-off", "P", "OK"]))
+        assert d.power.request
+        d.power.reply(json.dumps([msg.request_id, msg.scenario, "U", "Unconfirmed"]))
+        assert not d.power.request and not action.isEnabled() and state.text() == "Unknown"
+        assert "Unconfirmed" in d.power.note.text()
+        w.radio.network = False
+        d.refresh()
+        assert not d.power.controls["charger"][1].isEnabled()
+        w.station.send.assert_called_once()
     d.hide()

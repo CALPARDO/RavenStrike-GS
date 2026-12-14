@@ -40,7 +40,6 @@ Park the Lynx, select **Field**, and open **Tools → Run Tests → On-board LED
 | Left sweep | 6 s | Factory left indicator on both left segments |
 | Right sweep | 6 s | Factory right indicator on both right segments |
 | Goal achieved | 4 s | Factory success animation on the front and rear |
-| Goal failed | 4 s | Factory failure animation on the front and rear |
 
 These previews use the existing Lynx lights service. They leave mission state, brightness and controller configuration unchanged. **Accepted** confirms that the controller accepted a request. Verify the pixels by eye. The controller can queue effects behind other alerts. Cancel stops waiting for a reply. A dispatched one-shot can finish after the window closes.
 
@@ -48,7 +47,7 @@ Run `bash tests/bench.sh /path/to/ugv-health-preview led` on Linux to test the G
 
 ## LiDAR
 
-Open **Tools → Hardware Setup → LiDAR** or use the LiDAR button in Subsystem health. A compatible Jetson sends the latest Pico input with field status, about once a second. USB rate covers the last two seconds. Counts and flag changes accumulate on the Jetson since USB connection. A brief change between radio updates can increment the counter even when the displayed value stays the same.
+Open **Tools → Hardware Setup → LiDAR** or use the LiDAR button in System health. A compatible Jetson sends the latest Pico input with field status, about once a second. USB rate covers the last two seconds. Counts and flag changes accumulate on the Jetson since USB connection. A brief change between radio updates can increment the counter even when the displayed value stays the same.
 
 **Reporting · Pico USB** confirms fresh Boolean messages. An unpowered scanner can produce False. Check scanner power, field coverage and polarity independently. Spatial scan still refers to the separate ROS scan stream.
 

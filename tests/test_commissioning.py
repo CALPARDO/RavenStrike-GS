@@ -104,3 +104,24 @@ def test_led_requires_field_and_acceptance_is_not_a_visual_pass(tool):
     assert (msg.operation, msg.scenario) == ("led-test", "led-achieved")
     tool.reply(json.dumps([msg.request_id, msg.scenario, "A", "Check LEDs"]))
     assert tool.rows["led-achieved"][0].text(1) == "Accepted"
+
+
+def test_run_keeps_row_and_scroll(tool):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    tool.show()
+    tool.tree.expandAll()
+    QApplication.processEvents()
+    item = tool.rows["camera"][0]
+    tool.tree.scrollToItem(item, tool.tree.ScrollHint.PositionAtCenter)
+    QApplication.processEvents()
+    bar = tool.tree.verticalScrollBar()
+    start = bar.value()
+    assert start < bar.maximum()
+    button = tool.tree.itemWidget(item, 4)
+    button.setFocus()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert tool.active == "camera"
+    assert bar.value() == start
+    assert tool.tree.currentItem() is item

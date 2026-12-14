@@ -28,7 +28,6 @@ LED_TESTS = {
     "led-left": ("Left sweep · 6 s", "Factory pattern on the left front and rear segments."),
     "led-right": ("Right sweep · 6 s", "Factory pattern on the right front and rear segments."),
     "led-achieved": ("Goal achieved · 4 s", "Preview the factory success lights on the front and rear. Mission state stays unchanged."),
-    "led-failed": ("Goal failed · 4 s", "Preview the factory failure lights on the front and rear. Mission state stays unchanged."),
 }
 
 CHECKS = {
@@ -166,14 +165,26 @@ class CommissioningDialog(QDialog):
         button.setObjectName("testAction")
         button.setAutoDefault(False)
         button.setAccessibleName(f"{name} · {item.text(0)}")
-        button.clicked.connect(lambda checked=False: self.start(keys))
+        button.clicked.connect(lambda checked=False: self.run_row(item, keys))
         self.tree.setItemWidget(item, 4, button)
         self.buttons.append(button)
+
+    def run_row(self, item, keys):
+        # Disabling a focused cell widget walks focus through every later button.
+        bar = self.tree.verticalScrollBar()
+        position = bar.value()
+        self.tree.setCurrentItem(item)
+        self.tree.setFocus()
+        self.start(keys)
+        bar.setValue(position)
 
     def start(self, keys):
         if self.timer.isActive() or not keys:
             return
         if len(keys) > 1 and any(key in LED_TESTS for key in keys):
+            return
+        if getattr(self.owner, "hardware", None) and self.owner.hardware.power.request:
+            self.summary.setText("Wait for Lynx power confirmation before running tests.")
             return
         self.pending.extend(keys)
         for button in self.buttons:

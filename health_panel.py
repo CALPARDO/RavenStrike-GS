@@ -152,7 +152,7 @@ class HealthPanel(QTableWidget):
         self.switches = self.pack_watts = None
         self.imu_yaw = self.gnss_course = None
         self.router = self.system = self.satellites = None
-        self.setAccessibleName("Subsystem health table")
+        self.setAccessibleName("System health table")
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(27)
         self.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)

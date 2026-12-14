@@ -49,11 +49,15 @@ End the mission before changing links. Disconnect the active station, wait three
 
 ## Hardware Setup
 
-Open **Tools → Hardware Setup** in Field. The overview and Lynx readings reuse the same timed reports as Subsystem health. The radio and LiDAR tools retain their existing maintenance checks. **View checks** selects a test without running it.
+Open **Tools → Hardware Setup** in Field. The overview and Lynx readings reuse the same timed reports as System health. The radio and LiDAR tools retain their existing maintenance checks. **View checks** selects a test without running it.
 
 Over Tailscale, the selected page can also request Jetson resources, network interfaces, controller feedback, sensor readings or LED frames. The camera tab can request one RGB snapshot when the pipeline is publishing. **Copy readings** copies the displayed values for the current page. A controller response confirms network access only. AUX power, arm power, the Lynx E-stop and UR safety status are independent readings.
 
-**Device links** opens the Jetson shortcuts on Tailscale. On the authorized Mac, the UR5e shortcut opens Screen Sharing through the Jetson's private VNC relay. This session can accept input. The GS hardware readings remain read-only. No power outputs change on startup.
+**Device links** opens the Jetson shortcuts on Tailscale. On the authorized Mac, the UR5e shortcut opens Screen Sharing through the Jetson's private VNC relay. This session can accept input. No power outputs change on startup.
+
+On **Lynx**, use **Turn on** or **Turn off** to request AUX power or charger enable over Tailscale. Park the robot, engage E-stop and keep the Jetson in idle standby. Each change needs confirmation and a matching controller report. Check the physical state if a reply is missing. AUX can supply the UR controller with E-stop engaged. Shut down connected equipment before cutting power. The charger plug and charger enable report separate states.
+
+Detailed readings load on tab entry. **Refresh** requests another sample when available. The network page polls every ten seconds, Jetson and UR5e every five seconds. Radio uses the existing field reports.
 
 ## Radio maintenance
 
@@ -71,7 +75,7 @@ The editor recognizes RFD900x-US and RFD900x2-US SiK 3.16, 3.56, 3.57 and 3.64 r
 
 Use **View** or the workspace tabs to switch between the map, state machine and activity log. After connecting, use **Mission control** on the right to start the session, add targets, close scanning, review a result. The target register sits below those commands. **Follow vehicle** tracks fresh fixes. Panning turns follow off. **Fit route** frames known target coordinates and the last vehicle position. Resize the inspector by dragging its divider. **View → Restore default layout** resets the workspace.
 
-Right-click the bottom strip to choose readings. Click the latest event or elapsed connection time for **Activity**, or click CPU, speed or GNSS for **Subsystem health**. **LOG** shows the combined journal and console size. **REC** shows the compressed capture size on disk. Click either to open the session folder.
+Right-click the bottom strip to choose readings. Click the latest event or elapsed connection time for **Activity**, or click CPU, speed or GNSS for **System health**. **LOG** shows the combined journal and console size. **REC** shows the compressed capture size on disk. Click either to open the session folder.
 
 Click the traffic graph for radio diagnostics. Blue shows outgoing bytes and teal shows incoming bytes over the last 30 seconds, including serial framing and control traffic. **ACK** measures time from queuing a command to its radio acknowledgement and clears after ten seconds. **UGV** shows the age of the last received application message.
 
@@ -105,7 +109,7 @@ Both workspaces use wire map v8. Install the matching Jetson supervisor for seed
 
 The instruments show reported battery percentage, E-stop input and true heading. A dash means unavailable or stale. **Start session** uses the separately commissioned mission adapter. The idle service reports whether that adapter is online. Session controls and simulation controls have separate lifecycles.
 
-## Field subsystem health
+## System health
 
 Choose **Copy all** to copy a timestamped table of every reading, including collapsed groups. The table includes the GS build, status, observation age and value. Paste it into a support message or spreadsheet.
 
@@ -113,7 +117,7 @@ Choose **Copy all** to copy a timestamped table of every reading, including coll
 
 On a matching Jetson, the detailed Lynx readings refresh about every five seconds while no simulation is active. During a simulation the preview takes priority and those readings may show **Stale**. Battery percentage and E-stop still describe the physical robot. After the simulation ends, detailed readings resume automatically. Local pose and IMU yaw are independent of GNSS. A router fix alone does not supply screened robot coordinates.
 
-Choose **Subsystem health** in the telemetry bar or **Tools** menu to show or hide the checks on any tab. Right-click any health cell and choose **Copy** to copy its full text at the time of the click. The compact popup closes with **Close**, Escape, or the window close button. The telemetry bar names any checks needing attention. The panel uses labeled green, yellow, red and gray indications. With a fresh Jetson snapshot, **No data** means a sensor did not supply a usable reading. **No report** means the Jetson has no observation for that check. **Unknown** means the GS lacks a fresh snapshot. A missing supervised core process is a fault after startup grace. Green describes the check listed in the table: the guard is listening, the cleaning server is available, or Nav2 reports active. Those indicators do not certify physical movement or removal. Fresh empty detections are valid perception input. Stale input degrades an observed stream; loss of the Jetson snapshot clears the onboard indications.
+Choose **System health** in the telemetry bar or **Tools** menu to show or hide the checks on any tab. Right-click any health cell and choose **Copy** to copy its full text at the time of the click. The compact popup closes with **Close**, Escape, or the window close button. The telemetry bar names any checks needing attention. The panel uses labeled green, yellow, red and gray indications. With a fresh Jetson snapshot, **No data** means a sensor did not supply a usable reading. **No report** means the Jetson has no observation for that check. **Unknown** means the GS lacks a fresh snapshot. A missing supervised core process is a fault after startup grace. Green describes the check listed in the table: the guard is listening, the cleaning server is available, or Nav2 reports active. Those indicators do not certify physical movement or removal. Fresh empty detections are valid perception input. Stale input degrades an observed stream; loss of the Jetson snapshot clears the onboard indications.
 
 The matching gateway replaces the v5 app status (ID 22) with FieldStatus (ID 24). Eight two-bit onboard indications share one unsigned 16-bit field. Existing link, battery and E-stop data supply the remaining table rows. Field status updates arrive at up to 1 Hz. Every five seconds the Jetson includes a compact diagnostic sample with observation ages, forward odometry speed, nearest scan return, base E-stop service availability and the current bringup blocker if known. The table groups the signals by subsystem. Camera monitors the stamped calibration stream. Perception monitors inference observations. Last observed is approximate to one second for these samples. Position and heading share a latest-only update capped at 2 Hz. The session journal records matched command ACK turnaround including GS queueing and retries.
 
@@ -165,7 +169,7 @@ Before field use, commission actual receiver settings, site coordinates, reach, 
 
 If the Windows desktop exits unexpectedly, its native fault trace, when available, is in `%LOCALAPPDATA%/RavenStrike-GS/logs/desktop-crash.log`.
 
-**Reading the live displays.** In **Tools → Subsystem health**, expand a category to see signal status, value and elapsed time since its last observation. A dash means the GS has no timestamp for that signal. The Simulation workspace shows the selected and waiting FOD IDs in the order reported by the Jetson mission FSM. The supervisor sends queue changes with the existing simulation preview and repeats the snapshot every six seconds. An older peer can still report position and queue length. The table reads “Awaiting a queue report” until it receives the IDs.
+**Reading the live displays.** In **Tools → System health**, expand a category to see signal status, value and elapsed time since its last observation. A dash means the GS has no timestamp for that signal. The Simulation workspace shows the selected and waiting FOD IDs in the order reported by the Jetson mission FSM. The supervisor sends queue changes with the existing simulation preview and repeats the snapshot every six seconds. An older peer can still report position and queue length. The table reads “Awaiting a queue report” until it receives the IDs.
 
 When simulation telemetry pauses or a job ends, the map and flowchart retain the last observed pose and state in gray. These are historical observations. Connecting to a new radio session or receiving a new job ID clears the previous run. **Stop mission** is available for an accepted field session in standby, working, returning, or paused. The GS permits another request after three seconds without confirmation. Simulation has its own **Stop simulation** control.
 
@@ -173,6 +177,6 @@ Open **Tools → Run Tests…** for individual commissioning checks or a read-on
 
 ### Lynx telemetry
 
-Connect the USB radio, select **Field** and open **Subsystem health → Lynx**. An updated Jetson sends an extra snapshot about every 5.5 seconds while idle. Expand the group to see charging, battery measurements, power switches, driver errors, wheel speeds, local pose, IMU, onboard computer and vendor diagnostics. Power switches show the last latched state. The GS clears expired values after eight seconds. A fresh odometry stream can coexist with a vendor EKF diagnostic error. Local yaw uses the sensor or odometry frame. The map requires a screened geographic fix.
+Connect the USB radio, select **Field** and open **System health → Lynx**. An updated Jetson sends an extra snapshot about every 5.5 seconds while idle. Expand the group to see charging, battery measurements, power switches, driver errors, wheel speeds, local pose, IMU, onboard computer and vendor diagnostics. Power switches show the last latched state. The GS clears expired values after eight seconds. A fresh odometry stream can coexist with a vendor EKF diagnostic error. Local yaw uses the sensor or odometry frame. The map requires a screened geographic fix.
 
 The standby profile reports the FSM while field session inputs are isolated. Start session stays unavailable. A driver fault or active E-stop requires local inspection before driving. If the link drops after a gateway restart, disconnect and reconnect the USB radio in the app.

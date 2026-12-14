@@ -5,9 +5,9 @@ import secrets
 import time
 
 # Minimum polling intervals. Snapshot is always a single explicit request.
-POLL = {"Jetson": (b"J", 2.), "UR5e": (b"U", 3.), "Lighting": (b"L", .2),
+POLL = {"Lynx": (b"B", 2.), "Jetson": (b"J", 5.), "UR5e": (b"U", 5.), "Lighting": (b"L", .2),
         "IMU & odometry": (b"I", .4), "Gamepad": (b"P", .2), "GNSS": (b"G", 1.),
-        "Camera": (b"C", 2.), "Network": (b"N", 3.)}
+        "Camera": (b"C", 2.), "Network": (b"N", 10.)}
 
 
 def decode(data):
@@ -88,7 +88,11 @@ class Feed:
                     else:
                         self.snapshot_status = decode(data).get("Snapshot", "No valid RGB frame")
                 else:
-                    self.rows = decode(data)
+                    rows = decode(data)
+                    if rows.get("Inspection") == "Waiting for the next sample":
+                        self.next_poll = now + min(interval, .6)
+                        continue
+                    self.rows = rows
                     self.received = now
                     self.message = "No fresh samples" if not self.rows else ""
             except (ValueError, RecursionError):

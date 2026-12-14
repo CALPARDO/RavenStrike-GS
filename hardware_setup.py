@@ -1,6 +1,8 @@
 """Hardware setup uses the health panel's field reports and optional private detail reads."""
+import json
 import time
 from collections import deque
+from uuid import uuid4
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QImageReader, QPainter, QPixmap
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -66,6 +69,147 @@ def button(text, action):
     return widget
 
 
+POWER = {"aux": "AUX power", "charger": "Charger enable"}
+TONES = {0: "#596a77", 1: "#085427", 2: "#845207", 3: "#a73030"}
+
+
+def tone(widget, level):
+    color = TONES.get(level)
+    style = f"color: {color}; font-weight: 600;" if color else ""
+    if widget.styleSheet() != style:
+        widget.setStyleSheet(style)
+
+
+def reading_level(key, value):
+    if key == "UR safety status":
+        return 1 if value == "Normal" else 2
+    state = value.split(" · ")[0]
+    if state in ("active", "up", "On", "Normal", "1 publisher", "Reporting", "Tunnel"):
+        return 1
+    if state in ("failed", "Fault", "down"):
+        return 3
+    if state in ("inactive", "Unavailable", "0 publishers", "No frame", "No report", "ZED 2i not detected"):
+        return 2
+    if state == "Off":
+        return 0
+    return None
+
+
+class PowerPanel(QFrame):
+    """Show reported states only. Each confirmation sends one absolute target."""
+    def __init__(self, setup):
+        super().__init__()
+        self.setup = setup
+        self.setObjectName("card")
+        self.controls = {}
+        self.request = None
+        self.result = ""
+        self.timeout = QTimer(self)
+        self.timeout.setSingleShot(True)
+        self.timeout.timeout.connect(self.unknown)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(18, 12, 18, 12)
+        grid.setColumnMinimumWidth(0, 144)
+        grid.setHorizontalSpacing(20)
+        grid.setColumnStretch(1, 1)
+        for i, (key, name) in enumerate(POWER.items()):
+            state = label()
+            action = button("Change…", lambda checked=False, k=key: self.confirm(k))
+            self.controls[key] = state, action
+            for col, widget in enumerate((label(name, "muted"), state, action)):
+                grid.addWidget(widget, i, col)
+        self.note = label("", "muted")
+        grid.addWidget(self.note, len(POWER), 0, 1, 3)
+
+    def reason(self):
+        w = self.setup.owner
+        feed = self.setup.feed
+        if self.request:
+            return "Waiting for Lynx I/O confirmation…"
+        if not feed.transport or feed.page != "Lynx":
+            return "Connect in Field over Tailscale to change power."
+        if (w.field_busy() or w.pending_until or w.app_snapshot.state != "idle"
+                or w.app_snapshot.estop != 1 or (w.tests_dialog and w.tests_dialog.timer.isActive())):
+            return "Park the Lynx, engage E-stop and finish any running tests or sessions."
+        if (feed.message or time.monotonic() - feed.received > 3 or
+                any(feed.rows.get(name) not in ("On", "Off") for name in POWER.values())):
+            return "Waiting for the Lynx I/O latch."
+        return ""
+
+    def display(self):
+        reason = self.reason()
+        for key, (state, action) in self.controls.items():
+            value = self.setup.feed.rows.get(POWER[key], "Unknown")
+            if value not in ("On", "Off"):
+                value = "Unknown"
+            state.setText(value)
+            tone(state, 1 if value == "On" else 0)
+            action.setEnabled(not reason)
+            action.setText({"On": "Turn off…", "Off": "Turn on…"}.get(value, "Change…"))
+            action.setAccessibleName(POWER[key] + " · " + action.text())
+        discrepancy = (self.setup.feed.rows.get("Charger enable") == "Off"
+                       and self.setup.owner.health_panel.rows["Charger"].text() == "Charging")
+        warning = "Charger latch is off but the battery driver reports charging. Check locally." if discrepancy else ""
+        self.note.setText(" ".join(filter(None, (self.result, reason, warning))) or
+                          "Latched states · charger enable is separate from plug detection.")
+        tone(self.note, 2 if discrepancy else self.result_level if self.result else None)
+
+    def confirm(self, key):
+        self.setup.refresh()
+        feed = self.setup.feed
+        if self.reason():
+            return
+        name = POWER[key]
+        before = feed.rows[name]
+        target = "off" if before == "On" else "on"
+        warning = ("AUX can energize the UR5e controller even with E-stop engaged. Check connected equipment."
+                   if target == "on" else "This cuts AUX power. Shut down the UR5e controller and other loads first.")
+        if key == "charger":
+            warning = ("Check the battery and charger before enabling charging." if target == "on" else
+                       "Charging will be disabled even if the cable is plugged in.")
+        answer = QMessageBox.warning(self, f"Turn {name} {target}?", warning + "\n\nSend once to the parked Lynx?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                     QMessageBox.StandardButton.Cancel)
+        self.setup.refresh()
+        if (answer != QMessageBox.StandardButton.Yes or self.reason() or feed is not self.setup.feed
+                or feed.rows[name] != before):
+            return
+        w = self.setup.owner
+        self.request = uuid4().hex, key + "-" + target
+        self.result = ""
+        self.timeout.start(10000)
+        self.display()
+        try:
+            token, scenario = self.request
+            msg = w.codec.types["AppCommand"](w.codec.stamp(), token, "lynx-io", "commissioning", scenario, False)
+            w.station.send(21, msg, f"{name} · {target}")
+        except (RuntimeError, ValueError, OSError):
+            self.unknown()
+
+    def unknown(self):
+        self.finish("Power change unconfirmed. Check the physical state before retrying.", 2)
+
+    def reply(self, raw):
+        if not self.request:
+            return
+        try:
+            token, scenario, code, detail = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            return
+        if ((token, scenario) == self.request and code in ("P", "F", "U", "S")
+                and isinstance(detail, str) and 0 < len(detail) <= 150):
+            self.finish(detail, {"P": 1, "F": 3}.get(code, 2))
+
+    def finish(self, text, level):
+        self.request = None
+        self.timeout.stop()
+        self.result, self.result_level = text, level
+        if self.setup.page == "Lynx":
+            self.setup.reset(self.setup.feed.transport)
+            self.display()
+        self.setup.owner.event_line(text)
+
+
 class Readings(QFrame):
     def __init__(self):
         super().__init__()
@@ -91,11 +235,7 @@ class Readings(QFrame):
                 name, value = rows[i]
                 pair[0].setText(name)
                 pair[1].setText(value or "—")
-                tone = (levels or {}).get(name)
-                color = {2: "#845207", 3: "#a73030"}.get(tone, "")
-                style = f"color: {color}; font-weight: 600;" if color else ""
-                if pair[1].styleSheet() != style:
-                    pair[1].setStyleSheet(style)
+                tone(pair[1], (levels or {}).get(name, reading_level(name, value)))
         self.setVisible(bool(rows))
 
 
@@ -152,6 +292,8 @@ class HardwareSetup(QDialog):
         top.addStretch()
         self.origin = label("", "muted")
         top.addWidget(self.origin)
+        self.reload_button = button("Refresh", self.reload_page)
+        top.addWidget(self.reload_button)
         shell.addLayout(top)
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -178,6 +320,7 @@ class HardwareSetup(QDialog):
         layout.setSpacing(12)
         self.title = label("", "heading")
         self.hint = label("", "muted")
+        self.power = PowerPanel(self)
         self.base = Readings()
         self.details = Readings()
         self.subtitle = label("", "section")
@@ -185,7 +328,7 @@ class HardwareSetup(QDialog):
         self.image = label()
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.caption = label("", "muted")
-        for widget in (self.title, self.hint, self.base, self.subtitle, self.details,
+        for widget in (self.title, self.hint, self.power, self.base, self.subtitle, self.details,
                        self.leds, self.image, self.caption):
             layout.addWidget(widget)
         layout.addStretch()
@@ -223,6 +366,10 @@ class HardwareSetup(QDialog):
         self.stack.setCurrentWidget(self.embedded.get(self.page, self.scroll))
         self.scroll.verticalScrollBar().setValue(0)
         self.title.setText(self.page)
+        self.power.setVisible(self.page == "Lynx")
+        if not self.power.request:
+            self.power.result = ""
+        self.reload_button.setVisible(self.page in POLL and POLL[self.page][1] > 1.)
         self.hint.setText(PAGES[self.page][0])
         self.checks.setVisible(self.page in CHECKS)
         self.checks.setText("Factory patterns…" if self.page == "Lighting" else "View checks…")
@@ -264,6 +411,11 @@ class HardwareSetup(QDialog):
     def open_links(self):
         if not QDesktopServices.openUrl(QUrl("http://100.64.0.13:8080/")):
             self.hint.setText("Open http://100.64.0.13:8080/ in a browser on Tailscale.")
+
+    def reload_page(self):
+        if self.feed.transport and not self.feed.pending:
+            self.feed.next_poll = 0.
+            self.refresh()
 
     def snapshot(self):
         self.refresh()
@@ -319,6 +471,8 @@ class HardwareSetup(QDialog):
         if self.page in ("Lynx", "UR5e"):
             if panel.rows["Power I/O"].text() == "Latched" and panel.switches:
                 for key, flag in zip(("AUX", "Digital", "Motor", "Fan", "Charger plug"), panel.switches):
+                    if self.page == "Lynx" and key == "AUX" and self.feed.transport:
+                        continue
                     if self.page == "Lynx" or key == "AUX":
                         rows.append((key + " · latched", "On" if flag else "Off"))
             if self.page == "Lynx" and panel.pack_watts is not None and panel.rows["Battery pack"].text() == "Reporting":
@@ -371,16 +525,27 @@ class HardwareSetup(QDialog):
             return
         connection = w.radio if active else None
         if self.feed.page != self.page or self.feed.transport is not transport or self.connection is not connection:
+            if self.connection is not connection:
+                if self.power.request:
+                    self.power.unknown()
+                self.power.result = ""
             self.connection = connection
             self.reset(transport)
         if self.page in self.embedded:
             return
+        self.feed.update(time.monotonic())
         base = self.reports() if active else [("Field telemetry", self.origin.text())]
         levels = {name: cell.data(Qt.ItemDataRole.UserRole) for name, cell in w.health_panel.rows.items()}
+        levels["Link"] = levels.get("Radio")
+        if self.feed.rows.get("Charger enable") == "Off" and w.health_panel.rows["Charger"].text() == "Charging":
+            levels["Charger"] = 2
         self.base.display(base, levels)
-        self.feed.update(time.monotonic())
         rows = self.readings(time.monotonic())
-        self.details.display(rows, {"UR safety status": 2} if self.feed.rows.get("UR safety status") != "Normal" else {})
+        self.reload_button.setEnabled(bool(transport and not self.feed.pending and
+                                           time.monotonic()-self.feed.received >= (2 if self.page == "UR5e" else 1)))
+        if self.page == "Lynx":
+            self.power.display()
+        self.details.display([] if self.page == "Lynx" else rows)
         self.summary = base + rows
         self.subtitle.setVisible(self.page in POLL)
         if self.page in POLL:
