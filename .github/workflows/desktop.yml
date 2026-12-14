@@ -154,15 +154,23 @@ jobs:
         if: failure() && runner.os == 'Windows'
         shell: pwsh
         run: Get-Content "$env:LOCALAPPDATA/RavenStrike-GS/logs/desktop-crash.log" -Tail 80 -ErrorAction SilentlyContinue
-      - name: Notarize Mac app and sign update feed
+      - name: Submit signed Mac app to Apple
         if: env.SIGN_MAC == 'true'
         env:
           ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: bash tools/macos/publish.sh
+        run: bash tools/macos/publish.sh submit
+      - uses: actions/upload-artifact@v7
+        if: env.SIGN_MAC == 'true'
+        with:
+          name: notary-submission
+          path: |
+            ${{ runner.temp }}/sparkle/submission.zip
+            ${{ runner.temp }}/sparkle/submission.id
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Archive application
         if: env.SIGN_MAC != 'true'
         env:
@@ -175,6 +183,7 @@ jobs:
             Windows) 7z a -tzip "../RavenStrike-GS-$PLATFORM.zip" RavenStrike-GS ;;
           esac
       - uses: actions/upload-artifact@v7
+        if: env.SIGN_MAC != 'true'
         with:
           name: RavenStrike-GS-${{ matrix.platform }}
           path: |
@@ -186,16 +195,54 @@ jobs:
         if: runner.os == 'macOS' && env.SIGN_MAC != 'true'
         run: python -u tools/macos/verify_pipeline.py
 
+  finish-mac:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal && inputs.check_submission == '')
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.1' || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: notary-submission
+          path: ${{ runner.temp }}/sparkle
+      - name: Prepare Sparkle utilities
+        run: bash tools/macos/framework.sh
+      - name: Wait for Apple, staple and sign the update
+        env:
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash tools/macos/publish.sh finish
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RavenStrike-GS-macos-arm64
+          path: |
+            RavenStrike-GS-macos-arm64.zip
+            appcast.xml
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Publish tagged release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, finish-mac]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: RavenStrike-GS-*
           path: packages
           merge-multiple: true
       - name: Publish packages and checksums
