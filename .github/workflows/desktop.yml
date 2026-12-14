@@ -7,6 +7,10 @@ on:
     tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
+      check_submission:
+        description: Check an existing Apple submission ID without building
+        type: string
+        default: ''
       signed_mac_rehearsal:
         description: Sign and notarize a Mac build for verification without publishing a release
         type: boolean
@@ -20,7 +24,29 @@ permissions:
   contents: read
 
 jobs:
+  notary-status:
+    if: github.event_name == 'workflow_dispatch' && inputs.check_submission != ''
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - name: Check notarization status
+        env:
+          SUBMISSION: ${{ inputs.check_submission }}
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SUBMISSION" =~ ^[0-9a-fA-F-]{36}$ ]]
+          key=$(mktemp "$RUNNER_TEMP/auth.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf %s "$ASC_KEY_BASE64" | base64 -D > "$key"
+          xcrun notarytool info "$SUBMISSION" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --output-format json |
+            python3 -c 'import json,sys; print("Notary result:", json.load(sys.stdin)["status"])'
+
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.check_submission == ''
     name: Test and package ${{ matrix.platform }}
     strategy:
       fail-fast: false
