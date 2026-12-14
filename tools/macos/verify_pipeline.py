@@ -42,6 +42,8 @@ def make_app(path, tag, mode, work, url, identifier):
     info = plistlib.loads(plist.read_bytes())
     info.update(CFBundleIdentifier=identifier, SUFeedURL=url+"/appcast.xml",
                 ProbeMode=mode, ProbeDirectory=str(work),
+                # Permit the isolated probe to stage a download without a GUI click.
+                SUAllowsAutomaticUpdates=True,
                 NSAppTransportSecurity={"NSAllowsLocalNetworking": True})
     plist.write_bytes(plistlib.dumps(info))
     run("codesign", "--force", "--sign", "-", path)

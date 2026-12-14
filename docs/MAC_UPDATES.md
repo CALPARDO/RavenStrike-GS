@@ -2,7 +2,7 @@
 
 Install the first signed Apple silicon release from [GitHub Releases](https://github.com/CALPARDO/RavenStrike-GS/releases). Expand the Mac ZIP and move RavenStrike-GS.app into Applications before opening it. Existing unsigned downloads need this one manual replacement.
 
-While the app is open, Sparkle checks about every four hours. A staged update installs on normal quit. Disconnect the radio to restart sooner with **Update ready**. Under **Help**, use **Check for Updates**, **Release Notes** or **Check and Download Automatically**. Turning off future checks leaves an already staged update in place. No background agent runs checks while the GS is closed.
+Disconnect the radio, select **Help → Update Channel → Stable** or **Development**, then **Help → Check for Updates**. Checks are manual. **Help → Choose Build** shows published builds by commit. If Sparkle cannot install an earlier build, open its release from the prompt and replace the app manually.
 
 ## Release setup
 
@@ -43,12 +43,12 @@ Use [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.1
 
 Before publishing, run Desktop builds manually on a reviewed branch with **Sign and notarize a Mac build for verification** selected. This produces a v0.0.1 rehearsal artifact without a GitHub release. The test feed in the ordinary branch workflow uses temporary keys, a local server and isolated copies of the actual GS. It never publishes a feed or embeds the probe into the uploaded app.
 
-Push increasing stable tags of the form `v1.2.3`. The workflow requires working signing credentials on version tags. Branch builds remain development artifacts. Each stable release must include the Mac ZIP and signed appcast.xml since installed apps read the latest release feed.
+Push increasing stable tags of the form `v1.2.3`. The workflow requires signing credentials on main and version tags. Main publishes Development prereleases. Pull requests produce unsigned test artifacts. Each stable release must include the Mac ZIP and signed appcast.xml since installed apps read the latest release feed.
 
 1. Install release A in Applications. Check Gatekeeper accepts it without a Terminal override. Open the app offline and verify the console and recordings work.
-2. Publish release B. On A, confirm background download and the header indicator. With a bench radio connected, verify restart is unavailable and the heartbeat continues. Disconnect, decline restart and quit normally.
+2. Publish release B. On A, check manually and confirm the offered version. With a bench radio connected, verify restart is unavailable and the heartbeat continues. Disconnect, decline restart and quit normally.
 3. Reopen and verify the new build ID, saved settings and recordings. Test manual **Check for Updates** and immediate restart on a subsequent release. Verify a damaged archive is rejected in an isolated test feed.
 
-This flow targets Apple silicon. Windows and Linux still use manual downloads. Keep the previous signed ZIP available for manual recovery.
+This flow targets Apple silicon. Keep the previous signed ZIP available for manual recovery.
 
 [Apple Developer ID](https://developer.apple.com/developer-id/) · [Sparkle setup](https://sparkle-project.org/documentation/) · [Sparkle settings](https://sparkle-project.org/documentation/customization/)

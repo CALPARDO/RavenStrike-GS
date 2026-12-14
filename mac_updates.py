@@ -8,6 +8,8 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
+from update_channels import Channels
+
 RELEASES = "https://github.com/CALPARDO/RavenStrike-GS/releases"
 
 
@@ -18,12 +20,22 @@ def load_bridge():
     if not path.is_file():
         return None
     lib = ctypes.CDLL(str(path))
-    for name in ("start", "link", "ready", "can_check", "check", "install", "auto", "set_auto"):
+    for name in (
+        "start",
+        "link",
+        "ready",
+        "can_check",
+        "check",
+        "install",
+        "tag",
+        "number",
+    ):
         fn = getattr(lib, "rs_" + name)
-        fn.argtypes = [ctypes.c_int] if name in ("link", "set_auto") else []
+        fn.argtypes = [ctypes.c_int] if name == "link" else []
         fn.restype = ctypes.c_int
-    lib.rs_ready.restype = ctypes.c_char_p
-    lib.rs_check.restype = lib.rs_install.restype = lib.rs_set_auto.restype = None
+    lib.rs_check.argtypes = [ctypes.c_char_p]
+    lib.rs_ready.restype = lib.rs_tag.restype = ctypes.c_char_p
+    lib.rs_check.restype = lib.rs_install.restype = None
     return lib
 
 
@@ -47,16 +59,16 @@ class Updates:
     def __init__(self, window, menu, bar, bridge):
         self.window = window
         self.bridge = bridge
+        self.rs_link = bridge.rs_link
         self.button = QPushButton("Update ready")
         self.button.clicked.connect(self.install)
         bar.insertWidget(bar.indexOf(window.link), self.button)
         menu.addSeparator()
         self.check = menu.addAction("Check for Updates…")
         self.check.triggered.connect(self.run_check)
-        self.auto = menu.addAction("Check and Download Automatically")
-        self.auto.setCheckable(True)
-        self.auto.setChecked(bool(bridge.rs_auto()))
-        self.auto.triggered.connect(lambda checked: bridge.rs_set_auto(checked))
+        self.channels = Channels(
+            window, menu, bridge.rs_tag().decode(), self.choose, self.available
+        )
         menu.addAction("Release Notes").triggered.connect(
             lambda: QDesktopServices.openUrl(QUrl(RELEASES))
         )
@@ -65,13 +77,45 @@ class Updates:
         self.timer.start(1000)
         self.refresh()
 
+    def available(self):
+        return (
+            self.window.radio is None
+            and not self.bridge.rs_ready()
+            and bool(self.bridge.rs_can_check())
+        )
+
+    def choose(self, build):
+        if not self.available():
+            return
+        if build and build.number <= self.bridge.rs_number():
+            answer = QMessageBox.question(
+                self.window,
+                "Install Earlier Build",
+                f"{build.label} requires manual installation on macOS. "
+                "Open its GitHub release to download the Mac ZIP? "
+                "Quit GS before replacing the app in Applications.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes and self.available():
+                QDesktopServices.openUrl(QUrl(f"{RELEASES}/tag/{build.tag}"))
+            return
+        self.bridge.rs_check(build.tag.encode() if build else None)
+
     def refresh(self):
+        self.channels.refresh()
         version = self.bridge.rs_ready()
         idle = self.window.radio is None
         self.button.setVisible(bool(version))
         self.button.setEnabled(idle)
-        self.button.setToolTip("Install on exit" if idle else "Disconnect the radio before restarting")
-        self.check.setEnabled(idle and bool(version or self.bridge.rs_can_check()))
+        self.button.setToolTip(
+            "Install on exit" if idle else "Disconnect the radio before restarting"
+        )
+        self.check.setEnabled(
+            idle
+            and not self.channels.busy
+            and bool(version or self.bridge.rs_can_check())
+        )
         self.check.setText("Install Update…" if version else "Check for Updates…")
 
     def run_check(self):
@@ -79,15 +123,16 @@ class Updates:
             return
         if self.bridge.rs_ready():
             self.install()
-        elif self.bridge.rs_can_check():
-            self.bridge.rs_check()
+        elif self.available() and not self.channels.busy:
+            self.channels.check()
 
     def install(self):
         version = self.bridge.rs_ready()
         if not version or self.window.radio is not None:
             return
         result = QMessageBox.question(
-            self.window, "Update ready",
+            self.window,
+            "Update ready",
             f"Restart now to install RavenStrike GS {version.decode()}? "
             "Otherwise it will install when you quit.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

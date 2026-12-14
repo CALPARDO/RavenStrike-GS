@@ -1512,7 +1512,8 @@ def test_staged_update_radio_gate(window, monkeypatch):
 
     bridge = Mock()
     bridge.rs_ready.return_value = None
-    bridge.rs_auto.return_value = 1
+    bridge.rs_tag.return_value = b"v1.0.2"
+    bridge.rs_number.return_value = 12
     bridge.rs_link.return_value = 1
     monkeypatch.setattr(mac_updates, "load_bridge", lambda: bridge)
     monkeypatch.setattr(gs.Radio, "start", lambda self: None)
@@ -1522,8 +1523,7 @@ def test_staged_update_radio_gate(window, monkeypatch):
     assert updates.button.isHidden()
     updates.check.trigger()
     bridge.rs_check.assert_called_once()
-    updates.auto.trigger()
-    bridge.rs_set_auto.assert_called_once_with(False)
+    assert not any("Automatically" in a.text() for a in menu.actions())
     bridge.rs_ready.return_value = b"1.4.2"
     updates.refresh()
     assert not updates.button.isHidden()

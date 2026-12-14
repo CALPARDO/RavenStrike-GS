@@ -1,4 +1,4 @@
-"""Build the macOS bundle metadata and a single-version stable Sparkle feed."""
+"""Build the macOS bundle metadata and a single-build Sparkle feed."""
 import base64
 import os
 import plistlib
@@ -18,19 +18,36 @@ def version(tag):
     return tag[1:]
 
 
-def configure(path, tag, public):
+def metadata(tag, number):
+    dev = re.fullmatch(r"dev-([1-9][0-9]{0,9})-[0-9a-f]{12}", tag)
+    if dev:
+        if str(number) != dev[1]:
+            raise ValueError("Development build number mismatch")
+        display = f"Development {tag[4:]}"
+    else:
+        display = version(tag)
+    if number is None:
+        return display, display
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
+        raise ValueError("Invalid build number")
+    return f"100.{number}.0", display
+
+
+def configure(path, tag, public, number=None):
+    build, display = metadata(tag, number)
     if len(base64.b64decode(public, validate=True)) != 32:
         raise ValueError("Invalid Sparkle public key")
     info = plistlib.loads(path.read_bytes())
     info.update(
         CFBundleIdentifier="com.calpardo.ravenstrike.gs",
-        CFBundleVersion=version(tag),
-        CFBundleShortVersionString=version(tag),
+        CFBundleVersion=build,
+        RavenTag=tag,
+        RavenBuildNumber=int(number or 0),
+        CFBundleShortVersionString=build if tag.startswith("dev-") else display,
         SUFeedURL=f"{RELEASES}/latest/download/appcast.xml",
         SUPublicEDKey=public,
-        SUEnableAutomaticChecks=True,
-        SUAutomaticallyUpdate=True,
-        SUScheduledCheckInterval=14400,
+        SUEnableAutomaticChecks=False,
+        SUAutomaticallyUpdate=False,
         SUVerifyUpdateBeforeExtraction=True,
         SURequireSignedFeed=True,
         SUSignedFeedFailureExpirationInterval=0,
@@ -38,7 +55,8 @@ def configure(path, tag, public):
     path.write_bytes(plistlib.dumps(info))
 
 
-def appcast(tag, length, signature):
+def appcast(tag, length, signature, number=None):
+    build, display = metadata(tag, number)
     if length <= 0 or len(base64.b64decode(signature, validate=True)) != 64:
         raise ValueError("Invalid update archive or signature")
     ET.register_namespace("sparkle", NS)
@@ -47,8 +65,10 @@ def appcast(tag, length, signature):
     ET.SubElement(channel, "title").text = "RavenStrike GS"
     item = ET.SubElement(channel, "item")
     ET.SubElement(item, "title").text = f"RavenStrike GS {tag}"
-    for key in ("version", "shortVersionString"):
-        ET.SubElement(item, f"{{{NS}}}{key}").text = version(tag)
+    ET.SubElement(item, f"{{{NS}}}version").text = build
+    ET.SubElement(item, f"{{{NS}}}shortVersionString").text = display
+    if tag.startswith("dev-"):
+        ET.SubElement(item, f"{{{NS}}}channel").text = "development"
     ET.SubElement(item, "description").text = (
         f'<a href="{RELEASES}/tag/{tag}">Read the release notes</a>'
     )
@@ -60,9 +80,10 @@ def appcast(tag, length, signature):
 
 if __name__ == "__main__":
     tag = os.environ["RELEASE_TAG"]
+    number = os.getenv("GS_BUILD_NUMBER")
     if sys.argv[1] == "configure":
-        configure(Path(sys.argv[2]), tag, os.environ["SPARKLE_PUBLIC_KEY"])
+        configure(Path(sys.argv[2]), tag, os.environ["SPARKLE_PUBLIC_KEY"], number)
     elif sys.argv[1] == "feed":
-        Path("appcast.xml").write_bytes(appcast(tag, Path(ARCHIVE).stat().st_size, sys.argv[2]))
+        Path("appcast.xml").write_bytes(appcast(tag, Path(ARCHIVE).stat().st_size, sys.argv[2], number))
     else:
         raise SystemExit("Expected configure or feed")

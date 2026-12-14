@@ -1,5 +1,6 @@
 // Compiled solely inside throwaway copies of the packaged GS, after artifact upload.
 #import "Updater.m"
+#include <assert.h>
 
 static void probe(void) {
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
@@ -16,7 +17,14 @@ static void probe(void) {
         [NSApp terminate:nil];
         return;
     }
-    record(@"started");
+    if (![NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"started"]]) {
+        assert(!controller.updater.automaticallyChecksForUpdates);
+        assert(!controller.updater.automaticallyDownloadsUpdates);
+        record(@"started");
+        controller.updater.automaticallyDownloadsUpdates = YES;
+        assert(controller.updater.automaticallyDownloadsUpdates);
+        [controller.updater checkForUpdatesInBackground];
+    }
     if (rs_ready()) {
         record(@"staged");
         if ([mode isEqualToString:@"quit"]) [NSApp terminate:nil];

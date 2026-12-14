@@ -19,7 +19,8 @@ def test_signed_feed_matches_app(tmp_path):
     assert info["CFBundleExecutable"] == "RavenStrike-GS"
     assert info["SUFeedURL"] == RELEASES + "/latest/download/appcast.xml"
     assert info["SUPublicEDKey"] == key and info["SURequireSignedFeed"]
-    assert info["SUVerifyUpdateBeforeExtraction"] and info["SUAutomaticallyUpdate"]
+    assert info["SUVerifyUpdateBeforeExtraction"] and not info["SUAutomaticallyUpdate"]
+    assert not info["SUEnableAutomaticChecks"]
     assert info["SUSignedFeedFailureExpirationInterval"] == 0
     item = ET.fromstring(appcast("v1.10.3", 815, sig)).find("channel/item")
     assert item.findtext(f"{{{NS}}}version") == info["CFBundleVersion"] == "1.10.3"

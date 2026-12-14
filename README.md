@@ -4,9 +4,17 @@ A Qt console for supervised Lynx missions and seeded Jetson simulations. Select 
 
 ## Download a desktop build
 
-Open [Desktop builds](https://github.com/CALPARDO/RavenStrike-GS/actions/workflows/desktop.yml), select a successful run, and download the artifact for your machine. Unpack the artifact and the archive inside it. On Ubuntu 24.04 (x64 or ARM64), run `./RavenStrike-GS/RavenStrike-GS`. On Windows x64, open `RavenStrike-GS.exe`. On Apple silicon, open `RavenStrike-GS.app`. Keep the extracted folder together. Windows and branch macOS builds are unsigned. For in-app updates on Apple silicon, install a signed release using the [Mac update guide](docs/MAC_UPDATES.md).
+Open [Desktop builds](https://github.com/CALPARDO/RavenStrike-GS/actions/workflows/desktop.yml), select a successful run, and download the artifact for your machine. Unpack the artifact and the archive inside it. On Ubuntu 24.04 (x64 or ARM64), run `./RavenStrike-GS/RavenStrike-GS`. On Windows x64, open `RavenStrike-GS.exe`. On Apple silicon, open `RavenStrike-GS.app`. Keep the extracted folder together. Windows executables and unsigned Mac test artifacts require a trusted download source. For in-app updates on Apple silicon, install a signed release using the [Mac update guide](docs/MAC_UPDATES.md).
 
-Pushes to main and pull requests test and package all four platforms. Use **Run workflow** to rebuild a selected branch. Pushing a version tag such as `v0.1.0` publishes the tested archives and SHA-256 checksums on [Releases](https://github.com/CALPARDO/RavenStrike-GS/releases). Each runner tests the packaged window, loads the radio configuration and round-trips a GPS task and robot location without opening a serial port. USB radio checks run separately on the bench.
+For Windows and Linux updates, start with a [tagged release](https://github.com/CALPARDO/RavenStrike-GS/releases/latest) that includes **Help → Check for Updates**. Extract it into a dedicated folder under a writable parent directory. Source runs and unsigned test workflows skip update checks.
+
+On all platforms, disconnect the radio and select **Help → Update Channel**. **Stable** follows official releases. **Development** follows the latest successful signed build from main. Select **Help → Check for Updates** when ready. Checks and downloads never start on a timer.
+
+**Help → Choose Build** lists compatible builds from the 100 most recent GitHub releases, including the commit ID. Selecting a build leaves your channel preference unchanged. Windows and Linux verify the selected package before installation. On Mac, Sparkle handles upgrades. For earlier builds, GS opens the selected GitHub release so you can download the Mac ZIP, quit GS and replace the app manually.
+
+On Windows and Linux, select **Update ready** and confirm the restart with the radio disconnected. GS verifies the signed release metadata and archive checksum, swaps the folder, and runs an offline self-test. A failed self-test restores the previous build. The confirmation shows the backup path under `.raven-update-*/previous` beside the installation. After checking the new version, you can remove that backup directory. Keep personal files outside the application folder.
+
+Pushes to main and pull requests test and package all four platforms. Successful main pushes publish a signed Development prerelease after Apple notarization. Keep main protected and preserve the generated release titles and desktop workflow run numbering for build selection. Use **Run workflow** to rebuild a selected branch. Pushing a version tag such as `v0.1.0` publishes the tested archives and SHA-256 checksums on [Releases](https://github.com/CALPARDO/RavenStrike-GS/releases). Each runner tests the packaged window, loads the radio configuration and round-trips a GPS task and robot location without opening a serial port. USB radio checks run separately on the bench.
 
 ## Run from source on Linux
 

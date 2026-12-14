@@ -7,6 +7,12 @@ int main(void) {
         gate = [RavenUpdates new];
         SPUStandardUpdaterController *host = [[SPUStandardUpdaterController alloc]
             initWithStartingUpdater:NO updaterDelegate:gate userDriverDelegate:nil];
+        assert([gate feedURLStringForUpdater:host.updater] == nil);
+        assert([gate allowedChannelsForUpdater:host.updater].count == 0);
+        gate.target = @"dev-42-123456abcdef";
+        assert([[gate feedURLStringForUpdater:host.updater] hasSuffix:@"/dev-42-123456abcdef/appcast.xml"]);
+        assert([[gate allowedChannelsForUpdater:host.updater] containsObject:@"development"]);
+        gate.target = nil;
         __block int attempts = 0;
         gate.install = ^{ attempts++; };
         assert(rs_link(1));

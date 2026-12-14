@@ -15,6 +15,11 @@ on:
         description: Sign and notarize a Mac build for verification without publishing a release
         type: boolean
         default: false
+      rehearsal_channel:
+        description: Channel for signed rehearsal packages
+        type: choice
+        options: [Stable, Development]
+        default: Stable
       online_windows_map:
         description: Exercise the packaged Windows map with live imagery providers
         type: boolean
@@ -59,12 +64,22 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
-      SIGN_MAC: ${{ matrix.platform == 'macos-arm64' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal)) }}
+      SIGN_MAC: ${{ matrix.platform == 'macos-arm64' && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal)) }}
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.1' || github.ref_name }}
     defaults:
       run:
         shell: bash
     steps:
+      - name: Set published build identity
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal)
+        env:
+          REHEARSAL_CHANNEL: ${{ inputs.rehearsal_channel }}
+        shell: bash
+        run: |
+          echo "GS_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main || "$REHEARSAL_CHANNEL" == Development ]]; then
+            echo "RELEASE_TAG=dev-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -108,7 +123,13 @@ jobs:
           MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
         run: bash tools/macos/identity.sh
+      - name: Build portable update helper
+        if: runner.os != 'macOS'
+        run: python -m PyInstaller --noconfirm --onefile --console --name install-update desktop_install.py
       - name: Build desktop application
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           git rev-parse --short=12 HEAD > BUILD_ID
           icon=assets/ravenstrike.png
@@ -117,6 +138,15 @@ jobs:
             python -c 'import sys, appearance; sys.exit(not appearance.macos_icon().save(sys.argv[1]))' "$icon"
           fi
           set --
+          if [[ "$RUNNER_OS" != macOS ]]; then
+            helper=dist/install-update
+            if [[ "$RUNNER_OS" == Windows ]]; then helper+=.exe; fi
+            set -- --add-binary "$helper:."
+            if [[ -n "${GS_BUILD_NUMBER:-}" ]]; then
+              python desktop_release.py configure "$PLATFORM"
+              set -- "$@" --add-data desktop-release.json:.
+            fi
+          fi
           if [[ -n "${MAC_SIGN_IDENTITY:-}" ]]; then
             set -- --codesign-identity "$MAC_SIGN_IDENTITY" --osx-bundle-identifier com.calpardo.ravenstrike.gs
           fi
@@ -124,7 +154,7 @@ jobs:
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
             --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
-      - name: Embed and sign the stable Mac updater
+      - name: Embed and sign the Mac updater
         if: env.SIGN_MAC == 'true'
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
@@ -182,6 +212,9 @@ jobs:
             Linux) tar -czf "../RavenStrike-GS-$PLATFORM.tar.gz" RavenStrike-GS ;;
             Windows) 7z a -tzip "../RavenStrike-GS-$PLATFORM.zip" RavenStrike-GS ;;
           esac
+      - name: Exercise packaged desktop upgrade
+        if: runner.os != 'macOS'
+        run: python -m tools.verify_desktop_update
       - uses: actions/upload-artifact@v7
         if: env.SIGN_MAC != 'true'
         with:
@@ -196,13 +229,23 @@ jobs:
         run: python -u tools/macos/verify_pipeline.py
 
   finish-mac:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal && inputs.check_submission == '')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal && inputs.check_submission == '')
     needs: build
     runs-on: macos-15
     timeout-minutes: 70
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.1' || github.ref_name }}
     steps:
+      - name: Set published build identity
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.signed_mac_rehearsal)
+        env:
+          REHEARSAL_CHANNEL: ${{ inputs.rehearsal_channel }}
+        shell: bash
+        run: |
+          echo "GS_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main || "$REHEARSAL_CHANNEL" == Development ]]; then
+            echo "RELEASE_TAG=dev-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -213,8 +256,21 @@ jobs:
         with:
           name: notary-submission
           path: ${{ runner.temp }}/sparkle
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: RavenStrike-GS-*
+          path: desktop
+          merge-multiple: true
       - name: Prepare Sparkle utilities
         run: bash tools/macos/framework.sh
+      - name: Sign Windows and Linux package metadata
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: |
+          python desktop_release.py manifest desktop
+          bash tools/macos/check-key.sh
+          swift tools/macos/sign_desktop.swift
       - name: Wait for Apple, staple and sign the update
         env:
           ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
@@ -228,13 +284,14 @@ jobs:
           name: RavenStrike-GS-macos-arm64
           path: |
             RavenStrike-GS-macos-arm64.zip
+            desktop-updates.json
             appcast.xml
           if-no-files-found: error
           compression-level: 0
 
   release:
-    name: Publish tagged release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    name: Publish signed build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [build, finish-mac]
     runs-on: ubuntu-24.04
     permissions:
@@ -253,5 +310,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           test -s appcast.xml && test -s RavenStrike-GS-macos-arm64.zip || exit 1
-          sha256sum appcast.xml RavenStrike-GS-* > SHA256SUMS
-          gh release create "$TAG" --verify-tag --generate-notes appcast.xml RavenStrike-GS-* SHA256SUMS
+          test -s desktop-updates.json || exit 1
+          sha256sum desktop-updates.json appcast.xml RavenStrike-GS-* > SHA256SUMS
+          short=${GITHUB_SHA:0:12}
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            TAG="dev-$GITHUB_RUN_NUMBER-$short"
+            options=(--target "$GITHUB_SHA" --prerelease --latest=false --title "Development #$GITHUB_RUN_NUMBER · $short" --notes "Test build from main at $GITHUB_SHA.")
+          else
+            options=(--verify-tag --generate-notes --title "$TAG · Build $GITHUB_RUN_NUMBER · $short")
+          fi
+          gh release create "$TAG" "${options[@]}" desktop-updates.json appcast.xml RavenStrike-GS-* SHA256SUMS

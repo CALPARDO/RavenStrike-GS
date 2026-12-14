@@ -761,7 +761,10 @@ class Window(QMainWindow):
         help_menu = self.menuBar().addMenu("&Help")
         action(help_menu, "Operator guide", self.show_guide)
         help_menu.addAction(self.copy_info.action)
-        from mac_updates import attach
+        if sys.platform == "darwin":
+            from mac_updates import attach
+        else:
+            from desktop_updates import attach
         self.updates = attach(self, help_menu, bar)
         action(
             help_menu,
@@ -1327,7 +1330,7 @@ class Window(QMainWindow):
         self.journal.log("connect", port, build=self.build, wire_map=WIRE_MAP_VERSION)
         self.log_folder = self.journal.folder
         self.event_line("Log directory: " + str(self.log_folder))
-        if self.updates and not self.updates.bridge.rs_link(1):
+        if self.updates and not self.updates.rs_link(1):
             self.journal.close()
             self.journal = None
             raise ValueError("An update is installing. Reconnect after restart.")
@@ -1359,7 +1362,7 @@ class Window(QMainWindow):
             self.journal.close()
         self.radio = self.station = self.journal = None
         if self.updates:
-            self.updates.bridge.rs_link(0)
+            self.updates.rs_link(0)
         self.track = LocationTrack()
         self.app_snapshot = None
         self.pending_until = 0
@@ -1717,7 +1720,7 @@ class Window(QMainWindow):
                 pass
         self.radio = self.journal = self.station = None
         if self.updates:
-            self.updates.bridge.rs_link(0)
+            self.updates.rs_link(0)
         self.track = LocationTrack()
         self.runway.reset_view()
         self.connect_button.setText("Connect")
