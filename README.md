@@ -53,7 +53,7 @@ Open **Tools → Hardware Setup** in Field. The overview and Lynx readings reuse
 
 Over Tailscale, the selected page can also request Jetson resources, network interfaces, controller feedback, sensor readings or LED frames. The camera tab can request one RGB snapshot when the pipeline is publishing. **Copy readings** copies the displayed values for the current page. A controller response confirms network access only. AUX power, arm power, the Lynx E-stop and UR safety status are independent readings.
 
-**Device links** opens the Jetson shortcuts on Tailscale. The UR5e shortcut requires a VNC client and a route to the robot LAN. No power outputs change on startup.
+**Device links** opens the Jetson shortcuts on Tailscale. On the authorized Mac, the UR5e shortcut opens Screen Sharing through the Jetson's private VNC relay. This session can accept input. The GS hardware readings remain read-only. No power outputs change on startup.
 
 ## Radio maintenance
 
