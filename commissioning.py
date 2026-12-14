@@ -46,7 +46,6 @@ CHECKS = {
         ("estop", "E-stop input", "Read the next platform E-stop indication."),
         ("odom", "Odometry", "Validate a new stamped pose, quaternion, coordinate frames and velocity."),
         ("gnss", "GNSS monitor", "Read the next receiver health indication from the configured GNSS monitor."),
-        ("scan", "Navigation scan", "Check scan geometry and count finite in-range returns."),
         ("geographic", "RTK map alignment", "Compare a screened RTK fix to its capture-time antenna TF, then round-trip the geographic conversion."),
         ("tf", "Map transform", "Resolve a current map-to-base pose through the ROS transform tree."),
     ],

@@ -68,6 +68,7 @@ from demo_site import SITE, SITE_ZOOM, demo_obstacles
 from display import TargetNames, eastern
 from fsm_panel import FsmPanel
 from health_panel import PROBES, HealthPanel
+from lidar import LidarDialog, Reading
 from location import LocationTrack, telemetry_time_ok
 from map_tracks import route_points
 from radio import Radio
@@ -119,6 +120,16 @@ def label(text, name=""):
     widget.setTextFormat(Qt.TextFormat.PlainText)
     widget.setObjectName(name)
     return widget
+
+
+def visible_ports(ports):
+    """Only hide exact Apple system device names without a USB vendor ID."""
+    if sys.platform != "darwin":
+        return ports
+    system = {"bluetooth-incoming-port", "bluetooth-debug", "debug-console", "wlan-debug"}
+    return [p for p in ports if p.vid is not None or not (
+        p.device.startswith(("/dev/cu.", "/dev/tty.")) and
+        p.device.split(".", 1)[1].casefold() in system)]
 
 
 class EvidencePreview(QLabel):
@@ -194,6 +205,7 @@ class Window(QMainWindow):
         self.build = build_id()
         self.codec = Codec()
         self.tests_dialog = None
+        self.lidar_dialog = None
         self.app_snapshot = None
         self.status_warning = ""
         self.app_stamp = self.app_received = self.pending_until = 0
@@ -385,6 +397,8 @@ class Window(QMainWindow):
         details.addWidget(self.health_panel)
         self.health_action.toggled.connect(drawer.setVisible)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        lidar_button = buttons.addButton("LiDAR…", QDialogButtonBox.ButtonRole.ActionRole)
+        lidar_button.clicked.connect(self.open_lidar)
         self.copy_health = buttons.addButton("Copy all", QDialogButtonBox.ButtonRole.ActionRole)
         self.copy_health.setToolTip("Copy all subsystem readings, including collapsed groups")
         self.copy_health.clicked.connect(self.copy_subsystem_health)
@@ -739,6 +753,7 @@ class Window(QMainWindow):
         tools = self.menuBar().addMenu("&Tools")
         action(tools, "Radio connection…", self.radio_dialog.show)
         tools.addAction(self.health_action)
+        action(tools, "LiDAR…", self.open_lidar)
         action(tools, "Run Tests…", self.open_tests)
         action(tools, "Preferences…", self.preferences).setMenuRole(
             QAction.MenuRole.PreferencesRole
@@ -757,6 +772,13 @@ class Window(QMainWindow):
                 f"Field ground station\nBuild {self.build} · Wire v{WIRE_MAP_VERSION}",
             ),
         ).setMenuRole(QAction.MenuRole.AboutRole)
+
+    def open_lidar(self):
+        if self.lidar_dialog is None:
+            self.lidar_dialog = LidarDialog(self)
+        self.lidar_dialog.show()
+        self.lidar_dialog.raise_()
+        self.lidar_dialog.activateWindow()
 
     def open_tests(self):
         if self.tests_dialog is None:
@@ -1276,7 +1298,7 @@ class Window(QMainWindow):
     def ports(self):
         previous = self.port.currentText()
         self.port.clear()
-        for p in sorted(list_ports.comports(), key=lambda p: (p.vid is None, p.device)):
+        for p in sorted(visible_ports(list_ports.comports()), key=lambda p: (p.vid is None, p.device)):
             self.port.addItem(p.device)
         if previous:
             self.port.setCurrentText(previous)
@@ -1559,6 +1581,14 @@ class Window(QMainWindow):
                                             self.journal.log("bringup_wait", wait, received=when)
                                     except (ValueError, RecursionError):
                                         pass
+                            msg.detail, _, raw = msg.detail.partition("|p1:")
+                            pico = Reading.parse(raw) if raw else None
+                            self.health_panel.pico = pico
+                            if pico:
+                                if pico.state == "reporting":
+                                    self.health_panel.observed["Pico USB"] = stamp / 1e9 - pico.age / 1000
+                                self.journal.log("lidar_pico", pico.state, received=when,
+                                                 source_ns=stamp, sample=vars(pico))
                             self.health_panel.observed["Radio"] = when / 1e9
                             previous = self.app_snapshot
                             if self.journal.recording:

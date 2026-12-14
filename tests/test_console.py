@@ -514,7 +514,7 @@ def test_health_colors_and_stale_reset(window, monkeypatch):
         0,
         (1 << kind.NAV2) | (2 << kind.ODOMETRY) | (3 << kind.GNSS),
     )
-    assert len(panel.rows) == 24 and panel.columnCount() == 4
+    assert len(panel.rows) == 25 and panel.columnCount() == 4
     camera = panel.rows["Camera"].row()
     assert panel.isRowHidden(camera)
     group = panel.categories["Perception"][0]
@@ -1552,3 +1552,69 @@ def test_staged_update_radio_gate(window, monkeypatch):
     with pytest.raises(ValueError, match="installing"):
         window.connect_radio()
     assert window.radio is None and window.journal is None
+
+
+def test_lidar_stream_teach_and_loss(window, monkeypatch):
+    w = window
+    sent = []
+    monkeypatch.setattr(gs.Radio, "start", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "close", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "send", lambda self, topic, msg: sent.append((topic, msg)) or 1)
+    w.open_tests()
+    assert "scan" not in w.tests_dialog.rows
+    w.tests_dialog.reject()
+    w.open_lidar()
+    tool = w.lidar_dialog
+    assert not tool.teach.isEnabled()
+    w.port.setCurrentText("fixture")
+    w.connect_radio()
+    w.radio.ready = True
+    def receive(row):
+        metadata = "|h1:" + json.dumps([[0]*11, 50, None, 0])
+        status = w.codec.types["FieldStatus"](w.codec.stamp(), "", "", "idle",
+                   "|p1:" + json.dumps(row) + metadata, 88, 0, False, 0, 0)
+        w.radio.receive(24, w.codec.encode(status))
+        w.tick()
+        tool.refresh()
+
+    row = ["reporting", False, 60, 20, 2, 10, True, "idle", "", 0]
+    receive(row)
+    assert tool.metrics["Obstacle flag"].text() == "False"
+    assert tool.metrics["Scanner power"].text() == "Unknown"
+    assert tool.teach.isEnabled()
+    assert w.health_panel.categories["LiDAR"][1].text() == "Reporting · Pico USB"
+    assert w.health_panel.rows["Spatial scan"].text() == "No report"
+    assert w.health_panel.values["Odometry"] == "0.50 m/s"
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: QMessageBox.StandardButton.Cancel)
+    tool.teach.click()
+    assert not sent
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a: QMessageBox.StandardButton.Yes)
+    tool.teach.click()
+    tool.confirm()
+    assert len(sent) == 1
+    topic, msg = sent[0]
+    assert (topic, msg.operation, msg.app, msg.scenario) == (21, "lidar-teach", "tim100", "confirmed")
+    receive(["paused", None, 5010, 21, 2, 0, False, "teaching", msg.request_id, 5])
+    assert "TEACH_OK" in tool.feedback.text() and not tool.teach.isEnabled()
+    assert tool.metrics["Obstacle flag"].text() == "—"
+    receive(["reporting", True, 40, 22, 3, 1, False, "done", msg.request_id, 31])
+    assert "TEACH_DONE" in tool.feedback.text() and tool.metrics["Obstacle flag"].text() == "True"
+    receive(["reporting", "False", *row[2:]])
+    assert not tool.teach.isEnabled() and tool.metrics["Obstacle flag"].text() == "—"
+    receive(row)
+    w.app_received -= 10
+    tool.refresh()
+    assert not tool.teach.isEnabled() and tool.metrics["Obstacle flag"].text() == "—"
+    tool.close()
+
+
+def test_system_ports_are_only_hidden_on_mac(monkeypatch):
+    items = [SimpleNamespace(device="/dev/cu."+device, vid=None) for device in
+             ("Bluetooth-Incoming-Port", "Bluetooth-Debug", "debug-console", "wlan-debug",
+              "usbserial-123", "usbmodem123", "unknown")]
+    items.append(SimpleNamespace(device="/dev/tty.debug-console", vid=1027))
+    for platform in ("linux", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert gs.visible_ports(items) == items
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert gs.visible_ports(items) == items[4:]

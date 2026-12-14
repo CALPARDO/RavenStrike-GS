@@ -1,7 +1,7 @@
 """Operator indications. All onboard states come from one latest-only status frame."""
 
-from itertools import groupby
 import time
+from itertools import groupby
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QToolButton,
 )
+
+from lidar import STATES as PICO_STATES
 
 # Text describes the evidence each green indication actually represents.
 PROBES = (
@@ -146,6 +148,7 @@ class HealthPanel(QTableWidget):
         self.waiting_for = ""
         self.diag_received = 0
         self.lynx = {}
+        self.pico = None
         self.imu_yaw = self.gnss_course = None
         self.router = None
         self.setAccessibleName("Subsystem health table")
@@ -166,9 +169,10 @@ class HealthPanel(QTableWidget):
         ]
         names.extend((name, tip) for _, name, _, _, tip in PROBES)
         names.extend((name, tip) for name, _, tip in LYNX_ROWS.values())
+        names.append(("Pico USB", "Fresh Boolean stream only. Scanner power and coverage are unknown."))
         names.append(("Camera", "Fresh stamped camera calibration stream; image pixels are not inspected"))
         groups = {"Radio":"Radio", "Jetson":"Controller", "Battery":"Lynx", "E-stop":"Lynx",
-                  "Mission FSM":"FSM", "Nav2":"Controller", "Odometry":"Lynx", "Spatial scan":"LiDAR",
+                  "Mission FSM":"FSM", "Nav2":"Controller", "Odometry":"Lynx", "Spatial scan":"LiDAR", "Pico USB":"LiDAR",
                   "GNSS":"Lynx", "Perception":"Perception", "Command guard":"Controller",
                   "Cleaning":"Collector", "Camera":"Perception"}
         groups.update({name: "Lynx" for name, _, _ in LYNX_ROWS.values()})
@@ -239,6 +243,7 @@ class HealthPanel(QTableWidget):
             cell.setForeground(QColor(fg))
 
     def reset_observations(self):
+        self.pico = None
         self.lynx.clear()
         self.imu_yaw = self.gnss_course = None
         self.router = None
@@ -334,6 +339,10 @@ class HealthPanel(QTableWidget):
         }.get(link, 0)
         self.indicate("Radio", level, "Ready" if level == 1 else link or "Disconnected")
         self.indicate("Jetson", 1 if snap else 0, "Reporting" if snap else "Unknown")
+        pico = self.pico if snap else None
+        reporting = pico and pico.state == "reporting"
+        self.indicate("Pico USB", 1 if reporting else 0, PICO_STATES[pico.state] if pico else "No report")
+        self.values["Pico USB"] = f"Obstacle flag {pico.flag} · {pico.rate:g} Hz" if reporting else "—"
         battery = snap.battery_percent if snap else -1
         known = 0 <= battery <= 100
         missing_level = 3 if snap and snap.mission_adapter_online else 0
@@ -404,6 +413,8 @@ class HealthPanel(QTableWidget):
                 level, text = 3, "Fault"
             elif 2 in levels:
                 level, text = 2, "Check signals"
+            elif self.rows["Pico USB"] in children and reporting:
+                level, text = 1, "Reporting · Pico USB"
             elif all(level == 1 for level in levels):
                 level, text = 1, "Reporting"
             else:
