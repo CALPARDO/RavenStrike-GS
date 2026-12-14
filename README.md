@@ -47,9 +47,17 @@ One station at a time can use the gateway. Both tabs carry the same v8 mission m
 
 End the mission before changing links. Disconnect the active station, wait three seconds, then connect on the new link. A second Tailscale station sees **Jetson busy**. A radio station gets no reply while Tailscale is active. Disconnect any waiting station before retrying. If a connection drops, check the robot's state before resuming work.
 
+## Hardware Setup
+
+Open **Tools → Hardware Setup** in Field. The overview and Lynx readings reuse the same timed reports as Subsystem health. The radio and LiDAR tools retain their existing maintenance checks. **View checks** selects a test without running it.
+
+Over Tailscale, the selected page can also request Jetson resources, network interfaces, controller feedback, sensor readings or LED frames. The camera tab can request one RGB snapshot when the pipeline is publishing. **Copy readings** copies the displayed values for the current page. A controller response confirms network access only. AUX power, arm power, the Lynx E-stop and UR safety status are independent readings.
+
+**Device links** opens the Jetson shortcuts on Tailscale. The UR5e shortcut requires a VNC client and a route to the robot LAN. No power outputs change on startup.
+
 ## Radio maintenance
 
-**Tools → Radio** opens diagnostics and separate GS and Lynx settings. Opening the tool sends nothing. The top-right radio button still selects the field port and connects or disconnects it.
+**Tools → Hardware Setup → Radio** opens diagnostics and separate GS and Lynx settings. Opening the tool sends nothing. The top-right radio button still selects the field port and connects or disconnects it.
 
 1. End the mission, disable drives and isolate outputs. Verify antenna connections, supply capacity and physical recovery access to both modems. Even a remote read transmits over RF.
 2. Disconnect the GS. Select the local modem port in the top-right dialog and close that dialog without connecting. Choose **Read pair** in either settings tab. The GS uses 460800 baud with RTS/CTS. It queries the paired modem over RF without SSH or a Jetson service.

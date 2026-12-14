@@ -1491,11 +1491,13 @@ def test_tools_and_help_actions(window, monkeypatch):
     w = window
     menus = {a.text(): a.menu() for a in w.menuBar().actions()}
     tools = {a.text(): a for a in menus["&Tools"].actions()}
-    tools["Radio…"].trigger()
+    tools["Hardware Setup…"].trigger()
+    assert w.hardware.isVisible()
+    w.hardware.select("Radio")
     radio_tool = w.strip.details
     assert radio_tool.isVisible() and not w.radio_dialog.isVisible()
     assert [radio_tool.tabs.tabText(i) for i in range(3)] == ["Diagnostics", "GS radio", "Lynx radio"]
-    radio_tool.reject()
+    w.hardware.reject()
     w.link.click()
     assert w.radio_dialog.isVisible()
     monkeypatch.setattr(gs.list_ports, "comports", lambda: [
@@ -1981,3 +1983,68 @@ def test_tailscale_requires_confirmed_heartbeat_and_expires(window):
     assert not r.lease_confirmed() and r.engine.lost
     r.transport.confirmed_ns = time.time_ns()
     assert not r.lease_confirmed()
+
+
+def test_setup_navigation_and_checks(window):
+    from hardware_setup import CHECKS
+    w = window
+    w.open_hardware()
+    d = w.hardware
+    for page in d.pages:
+        d.select(page)
+        QApplication.processEvents()
+        assert d.stack.currentWidget().isVisible()
+        assert not d.capture.isEnabled() or d.capture.isHidden()
+        if page in CHECKS:
+            d.checks.click()
+            tests = w.tests_dialog
+            assert tests.tree.currentItem() == tests.rows[CHECKS[page]][0]
+            assert not tests.timer.isActive()
+            tests.reject()
+    d.select("Overview")
+    d.copy.click()
+    assert "Disconnected" in QApplication.clipboard().text()
+    d.close()
+    assert not d.timer.isActive()
+    w.open_lidar()
+    assert w.lidar_dialog.isVisible() and w.lidar_dialog.timer.isActive()
+    w.strip.details.open_diagnostics()
+    assert w.strip.details.isVisible() and not w.lidar_dialog.timer.isActive()
+
+
+def test_hardware_summary_and_transport_guard(window, monkeypatch):
+    from collections import deque
+    w = window
+    w.open_hardware("Lynx")
+    d = w.hardware
+    sent = []
+    transport = SimpleNamespace(connected=True, confirmed_ns=time.time_ns(), setup_replies=deque(),
+                                inspect=lambda token: sent.append(token) or True)
+    with monkeypatch.context() as patch:
+        patch.setattr(w, "radio", SimpleNamespace(ready=True, network=False, transport=transport))
+        patch.setattr(w, "station", object())
+        patch.setattr(w, "app_fresh", lambda: True)
+        panel = w.health_panel
+        ns = time.time_ns()
+        stamp = w.codec.types["Time"](*divmod(ns, 10**9))
+        msg = w.codec.types["FieldStatus"](stamp, "", "", "idle", "", 91, 1, False, 0, 0)
+        panel.lynx_sample({"p": [1, 1, 0, 1, 1], "b": [3600, -120, 220, 1]}, ns)
+        panel.display("Radio ready", msg)
+        d.refresh()
+        assert dict(d.summary)["AUX · latched"] == "On"
+        assert dict(d.summary)["Net battery power"] == "-43.2 W"
+        d.select("UR5e")
+        assert not sent
+        w.radio.network = True
+        d.refresh()
+        assert len(sent) == 1 and sent[0][-1:] == b"U"
+        transport.setup_replies.append(sent[0]+bytes([0, 1])+b'{"Robot mode":"Idle"}')
+        d.refresh()
+        assert dict(d.summary)["Robot mode"] == "Idle"
+        transport.confirmed_ns -= 2_000_000_000
+        d.refresh()
+        assert "Robot mode" not in dict(d.summary)
+        w.radio.ready = False
+        d.refresh()
+        assert "AUX · latched" not in dict(d.summary)
+    d.hide()

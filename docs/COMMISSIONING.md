@@ -48,7 +48,7 @@ Run `bash tests/bench.sh /path/to/ugv-health-preview led` on Linux to test the G
 
 ## LiDAR
 
-Open **Tools → LiDAR** or use the LiDAR button in Subsystem health. A compatible Jetson sends the latest Pico input with field status, about once a second. USB rate covers the last two seconds. Counts and flag changes accumulate on the Jetson since USB connection. A brief change between radio updates can increment the counter even when the displayed value stays the same.
+Open **Tools → Hardware Setup → LiDAR** or use the LiDAR button in Subsystem health. A compatible Jetson sends the latest Pico input with field status, about once a second. USB rate covers the last two seconds. Counts and flag changes accumulate on the Jetson since USB connection. A brief change between radio updates can increment the counter even when the displayed value stays the same.
 
 **Reporting · Pico USB** confirms fresh Boolean messages. An unpowered scanner can produce False. Check scanner power, field coverage and polarity independently. Spatial scan still refers to the separate ROS scan stream.
 

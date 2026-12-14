@@ -38,7 +38,7 @@ def traffic_icon(history):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QColor("#d5e2e9"))
         painter.drawLine(0, 16, 64, 16)
-        for index, color in enumerate(("#3565b5", "#008577")):
+        for index, color in enumerate(("#3565b5", "#085427")):
             points = QPolygonF([
                 QPointF(62 - 2 * (history[-1][0] - sample[0]), 16 - 14 * sample[index + 1] / peak)
                 for sample in reversed(history)
@@ -183,7 +183,7 @@ class StatusStrip(QFrame):
         self.next_size = 0
         self.buttons["traffic"].setIcon(QIcon())
         self.buttons["traffic"].setText("↑ —   ↓ — kbps")
-        self.buttons["traffic"].setToolTip("Serial traffic · TX blue, RX teal · last 30 seconds")
+        self.buttons["traffic"].setToolTip("Serial traffic · TX blue, RX green · last 30 seconds")
         self.warning_until = 0
 
     def update_radio(self, engine, state, now):

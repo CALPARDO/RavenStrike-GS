@@ -43,7 +43,7 @@ class TerminalWindow(QWidget):
         #radioTerminal QLabel {color:#c8d7e3;background:transparent;}
         #radioTerminal QLabel#brand {color:#f5f9fc;font-weight:600;font-size:15px;}
         #radioTerminal QLabel#heading {font-weight:600;font-size:21px;color:white;}
-        #radioTerminal QLabel#status {color:#80d9c8;}
+        #radioTerminal QLabel#status {color:#3ac644;}
         #radioTerminal QFrame#card {background:#172432;border:1px solid #324151;border-radius:12px;}
         #radioTerminal QPushButton, #radioTerminal QLineEdit {background:#203040;color:#eef5fa;border:1px solid #3b4a59;border-radius:6px;padding:6px 10px;}
         #radioTerminal QPushButton:hover {background:#32485b;}

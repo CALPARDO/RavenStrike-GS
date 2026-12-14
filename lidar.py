@@ -121,7 +121,7 @@ class LidarDialog(QDialog):
         self.teach.clicked.connect(self.confirm)
         buttons.addWidget(self.teach)
         buttons.addStretch()
-        close = QPushButton("Close")
+        close = self.close_button = QPushButton("Close")
         close.clicked.connect(self.close)
         buttons.addWidget(close)
         layout.addLayout(buttons)

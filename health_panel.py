@@ -149,6 +149,7 @@ class HealthPanel(QTableWidget):
         self.diag_received = 0
         self.lynx = {}
         self.pico = None
+        self.switches = self.pack_watts = None
         self.imu_yaw = self.gnss_course = None
         self.router = self.system = self.satellites = None
         self.setAccessibleName("Subsystem health table")
@@ -245,6 +246,7 @@ class HealthPanel(QTableWidget):
     def reset_observations(self):
         self.pico = None
         self.lynx.clear()
+        self.switches = self.pack_watts = None
         self.imu_yaw = self.gnss_course = None
         self.router = self.system = self.satellites = None
         self.observed.clear()
@@ -258,6 +260,7 @@ class HealthPanel(QTableWidget):
         if not isinstance(data, dict):
             return
         self.lynx.clear()
+        self.switches = self.pack_watts = None
         self.imu_yaw = self.gnss_course = None
         self.router = (ns / 1e9, router_reading(data["g"])) if "g" in data else None
         self.satellites = data["g"][1] if self.router and self.router[1][0] == 1 else None
@@ -270,6 +273,10 @@ class HealthPanel(QTableWidget):
             if key in data:
                 self.lynx[name] = lynx_reading(key, data[key])
                 self.observed[name] = ns / 1e9
+                if key == "p" and self.lynx[name][0] == 1:
+                    self.switches = tuple(data[key])
+                if key == "b" and self.lynx[name][0] == 1:
+                    self.pack_watts = data[key][0] * data[key][1] / 10000
                 if key == "s" and self.lynx[name][0] == 1:
                     self.system = tuple(data[key])
                 if key == "i" and self.lynx[name][0] == 1 and abs(data[key][2]) <= 1800:
@@ -327,6 +334,7 @@ class HealthPanel(QTableWidget):
         if snap is None:
             # A basic status after a gap cannot confirm earlier optional readings.
             self.lynx.clear()
+            self.switches = self.pack_watts = None
             self.imu_yaw = self.gnss_course = None
             self.router = self.system = self.satellites = None
             self.field_controls = self.remote_trigger = False

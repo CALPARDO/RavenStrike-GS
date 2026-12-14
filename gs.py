@@ -67,16 +67,17 @@ from demo_replay import DemoReplay, SimulationView
 from demo_site import SITE, SITE_ZOOM, demo_obstacles
 from display import TargetNames, eastern
 from fsm_panel import FsmPanel
+from hardware_setup import HardwareSetup
 from health_panel import PROBES, HealthPanel
-from status_strip import StatusStrip
 from lidar import LidarDialog, Reading
 from location import LocationTrack, telemetry_time_ok
 from map_tracks import route_points
 from radio import Radio
-from tail_link import ADDRESS
 from runway_map import RunwayMap
 from session_files import JournalReplay, export_evidence
 from station import Journal, Station
+from status_strip import StatusStrip
+from tail_link import ADDRESS
 from wire import CONTRACT, WIRE_MAP_VERSION, Codec
 
 
@@ -232,7 +233,7 @@ class Window(QMainWindow):
         self.build = build_id()
         self.codec = Codec()
         self.tests_dialog = None
-        self.lidar_dialog = None
+        self.hardware = self.lidar_dialog = None
         self.app_snapshot = None
         self.status_warning = ""
         self.app_stamp = self.app_received = self.pending_until = 0
@@ -435,6 +436,8 @@ class Window(QMainWindow):
         details.addWidget(self.health_panel)
         self.health_action.toggled.connect(drawer.setVisible)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        setup = buttons.addButton("Hardware Setup…", QDialogButtonBox.ButtonRole.ActionRole)
+        setup.clicked.connect(lambda: self.open_hardware())
         lidar_button = buttons.addButton("LiDAR…", QDialogButtonBox.ButtonRole.ActionRole)
         lidar_button.clicked.connect(self.open_lidar)
         self.copy_health = buttons.addButton("Copy all", QDialogButtonBox.ButtonRole.ActionRole)
@@ -797,11 +800,10 @@ class Window(QMainWindow):
         self.add_target.action.setShortcut("Ctrl+N")
 
         tools = self.menuBar().addMenu("&Tools")
-        action(tools, "Radio…", self.strip.details.open_diagnostics)
+        action(tools, "Hardware Setup…", lambda: self.open_hardware())
         tools.addAction(self.health_action)
         self.terminal_window = None
         action(tools, "Terminal…", self.open_terminal)
-        action(tools, "LiDAR…", self.open_lidar)
         action(tools, "Run Tests…", self.open_tests)
         action(tools, "Preferences…", self.preferences).setMenuRole(
             QAction.MenuRole.PreferencesRole
@@ -824,12 +826,17 @@ class Window(QMainWindow):
             ),
         ).setMenuRole(QAction.MenuRole.AboutRole)
 
-    def open_lidar(self):
-        if self.lidar_dialog is None:
+    def open_hardware(self, page="Overview"):
+        if self.hardware is None:
             self.lidar_dialog = LidarDialog(self)
-        self.lidar_dialog.show()
-        self.lidar_dialog.raise_()
-        self.lidar_dialog.activateWindow()
+            self.hardware = HardwareSetup(self)
+        self.hardware.select(page)
+        self.hardware.show()
+        self.hardware.raise_()
+        self.hardware.activateWindow()
+
+    def open_lidar(self):
+        self.open_hardware("LiDAR")
 
     def open_tests(self):
         if self.tests_dialog is None:
@@ -1308,7 +1315,7 @@ class Window(QMainWindow):
         if not self.log.document().isEmpty():
             cursor.insertBlock()
         style = QTextCharFormat()
-        style.setForeground(QColor("#165887" if source == "GS" else "#146956"))
+        style.setForeground(QColor("#165887" if source == "GS" else "#085427"))
         cursor.insertText(text, style)
         if mission:
             data = QTextBlockUserData()
@@ -1909,8 +1916,8 @@ class Window(QMainWindow):
                 "Link lost": ("#ffe4de", "#96382d"),
                 "Port unavailable": ("#ffe4de", "#96382d"),
                 "Contract mismatch": ("#ffe4de", "#96382d"),
-                "Radio ready": ("#d6f1e8", "#125d4b"),
-                "Tailscale ready": ("#d6f1e8", "#125d4b"),
+                "Radio ready": ("#d6f1e8", "#085427"),
+                "Tailscale ready": ("#d6f1e8", "#085427"),
                 "Jetson busy": ("#fff1cb", "#754b08"),
                 "Tailscale offline": ("#ffe4de", "#96382d"),
             }[state]
@@ -2204,7 +2211,7 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if self.strip.details.worker:
-            self.strip.details.raise_()
+            self.open_hardware("Radio")
             event.ignore()
             return
         if (
@@ -2342,6 +2349,13 @@ if __name__ == "__main__":
                     QTest.mouseClick(buttons["Satellite"], Qt.MouseButton.LeftButton)
                 QTest.mouseClick(buttons["Street"], Qt.MouseButton.LeftButton)
                 wait_for_tile("Street", view.zoom)
+            window.open_hardware()
+            for page in window.hardware.pages:
+                window.hardware.select(page)
+                app.processEvents()
+                if not window.hardware.stack.currentWidget().isVisible():
+                    raise RuntimeError("Hardware page unavailable: " + page)
+            window.hardware.close()
             window.open_terminal()
             terminal = window.terminal_window
             terminal.connect_button.click()

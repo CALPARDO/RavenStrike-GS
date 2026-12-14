@@ -4,6 +4,7 @@ import secrets
 import socket
 import threading
 import time
+from collections import deque
 from ipaddress import ip_address, ip_network
 
 from rfd_bridge.protocol import unpack_frame
@@ -25,6 +26,7 @@ class TailTransport:
         self.thread = None
         self.confirmed_ns = 0
         self.failure = ""
+        self.setup_replies = deque(maxlen=64)
 
     @property
     def connected(self):
@@ -85,6 +87,8 @@ class TailTransport:
                 stamp = int.from_bytes(payload, "big")
                 if 0 <= time.time_ns() - stamp < 1_000_000_000:
                     self.confirmed_ns = max(self.confirmed_ns, stamp)
+            if kind == b"R" and 11 < len(payload) <= 971:
+                self.setup_replies.append(payload)
             if kind == b"D":
                 try:
                     unpack_frame(payload, self.mtu)
@@ -93,6 +97,15 @@ class TailTransport:
                 receive(payload)
         if self.cookie:
             sock.send(MAGIC + b"X" + self.cookie)
+
+    def inspect(self, request):
+        if self.connected and len(request) == 9:
+            try:
+                self.socket.send(MAGIC + b"Q" + self.cookie + request)
+                return True
+            except OSError:
+                pass
+        return False
 
     def write(self, data):
         if not self.connected:

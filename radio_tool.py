@@ -237,7 +237,7 @@ class RadioTool(QDialog):
         self.apply = QPushButton("Review changes…")
         self.apply.setObjectName("primary")
         self.apply.clicked.connect(self.review)
-        close = QPushButton("Close")
+        close = self.close_button = QPushButton("Close")
         close.clicked.connect(self.reject)
         for button in (self.read, self.reset, self.apply, close):
             button.setAutoDefault(False)
@@ -252,9 +252,7 @@ class RadioTool(QDialog):
     def open_diagnostics(self):
         self.tabs.setCurrentIndex(0)
         self.summary()
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        self.owner.open_hardware("Radio")
 
     def invalidate(self):
         if self.radios:
