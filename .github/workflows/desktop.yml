@@ -157,7 +157,7 @@ jobs:
           fi
           python -m PyInstaller "$@" --noconfirm --windowed --onedir --name RavenStrike-GS \
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
-            --hidden-import _cffi_backend --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
+            --collect-data certifi --hidden-import _cffi_backend --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
       - name: Remove Linux library debug symbols
         if: runner.os == 'Linux'
@@ -176,6 +176,11 @@ jobs:
           if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
       - name: Smoke-test packaged application
         run: python tests/packaged_smoke.py
+      - name: Check live build history without host CA files
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        run: |
+          export QT_QPA_PLATFORM=offscreen SSL_CERT_FILE=/dev/null SSL_CERT_DIR="$(mktemp -d)"
+          dist/RavenStrike-GS.app/Contents/MacOS/RavenStrike-GS --self-test catalog
       - name: Check Windows map with live satellite and street tiles
         if: runner.os == 'Windows' && inputs.online_windows_map
         shell: pwsh

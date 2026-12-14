@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import plistlib
+import ssl
 import xml.etree.ElementTree as ET
 from unittest.mock import Mock
 
@@ -13,6 +14,21 @@ from update_channels import Build, catalog
 
 DEV = "dev-42-123456abcdef"
 STABLE = "v1.0.2"
+
+
+def test_catalog_verifies_tls_without_host_roots(tmp_path, monkeypatch):
+    import update_channels
+
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    opener = Mock(return_value=io.BytesIO(json.dumps([{
+        "tag_name": DEV, "draft": False, "prerelease": True,
+    }]).encode()))
+    monkeypatch.setattr(update_channels, "urlopen", opener)
+    assert catalog("History")[0].tag == DEV
+    context = opener.call_args.kwargs["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert context.get_ca_certs()
 
 
 def test_catalog_order_and_filtering():

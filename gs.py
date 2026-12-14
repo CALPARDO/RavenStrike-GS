@@ -2246,6 +2246,11 @@ if __name__ == "__main__":
     if "--self-test" in sys.argv:
 
         def check_package():
+            from update_channels import catalog, update_context
+
+            # Exercise the CA bundle in every packaged build, even offline.
+            if not update_context().get_ca_certs():
+                raise RuntimeError("Missing update trust roots")
             # Exercise the packaged GUI, wire map and dynamically loaded CDR store offline.
             app.processEvents()
             if getattr(sys, "frozen", False) and window.build == "unknown":
@@ -2254,7 +2259,9 @@ if __name__ == "__main__":
                 raise RuntimeError("Packaged workspace icons unavailable")
             if window.runway.overview.isNull() or window.runway.layer != "Satellite":
                 raise RuntimeError("Packaged satellite site overview is unavailable")
-            if len(sys.argv) >= 3 and sys.argv[1] == "--self-test":
+            if sys.argv[1:] == ["--self-test", "catalog"]:
+                print("GitHub build history:", [build.label for build in catalog("History")])
+            elif len(sys.argv) >= 3 and sys.argv[1] == "--self-test":
                 from PySide6.QtCore import QPoint
                 from PySide6.QtTest import QTest
 

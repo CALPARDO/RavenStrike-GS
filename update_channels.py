@@ -3,10 +3,12 @@
 import json
 import queue
 import re
+import ssl
 import threading
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
+import certifi
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QInputDialog, QMessageBox
@@ -31,7 +33,19 @@ class Build:
         return f"{name}   ·   {self.commit}"
 
 
-def catalog(mode, opener=urlopen):
+def update_context():
+    # Frozen Python may have no usable OpenSSL CA paths on the operator's Mac.
+    # Preserve local trust roots and include the roots shipped with the app.
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def open_update(request, *, timeout):
+    return urlopen(request, timeout=timeout, context=update_context())
+
+
+def catalog(mode, opener=open_update):
     endpoint = "/latest" if mode == "Stable" else "?per_page=100"
     request = Request(API + endpoint, headers={"User-Agent": "RavenStrike-GS"})
     with opener(request, timeout=20) as response:

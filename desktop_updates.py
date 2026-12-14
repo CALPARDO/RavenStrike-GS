@@ -15,7 +15,7 @@ import threading
 import zipfile
 from functools import partial
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -24,13 +24,13 @@ from PySide6.QtWidgets import QMessageBox, QPushButton
 from desktop_install import APP, EXE, HELPER, child_env
 from desktop_release import FEED, PACKAGES, config, version
 from mac_updates import RELEASES
-from update_channels import Channels
+from update_channels import Channels, open_update
 
 STAMP = "desktop-release.json"
 
 
 def fetch(url):
-    return urlopen(Request(url, headers={"User-Agent": APP}), timeout=30)
+    return open_update(Request(url, headers={"User-Agent": APP}), timeout=30)
 
 
 def check(current, live, open_url=fetch, *, target=None):
