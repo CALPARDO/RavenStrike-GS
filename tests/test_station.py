@@ -192,3 +192,28 @@ def test_serial_capture_preserves_writes_retries_and_received_bytes(monkeypatch)
         ("tx", data), ("tx", retry), ("rx", b"partial frame")]
     received[0](b"outside clip")
     assert capture.take_capture(False) == ([], 0)
+
+
+def test_commands_wait_for_heartbeat_lease_with_slow_gs_clock(monkeypatch):
+    import radio
+
+    link = radio.Radio("unused", Codec())
+    now = [10.0]
+    link.ui_seen = now[0]
+    monkeypatch.setattr(radio, "time", N(monotonic=lambda: now[0]))
+    monkeypatch.setattr(link.engine, "check_link", lambda: True)
+    beats = []
+    monkeypatch.setattr(link.engine, "enqueue", lambda topic, payload: beats.append(now[0]))
+    samples = []
+
+    def advance(period):
+        samples.append((now[0], link.ready))
+        now[0] += period
+        if now[0] > 11.6:
+            link.stop.set()
+
+    monkeypatch.setattr(link.stop, "wait", advance)
+    link.run()
+    assert len(beats) == len(samples)
+    assert all(not ready for t, ready in samples if t - beats[0] < 1.2)
+    assert samples[-1][1]

@@ -4,3 +4,5 @@ rfd_bridge @ git+https://github.com/CALPARDO/rfd_bridge.git@d827d1accf7971035343
 tzdata; sys_platform == "win32"
 
 PyNaCl==1.6.2; sys_platform != "darwin"
+paramiko==4.0.0
+pyte==0.8.2

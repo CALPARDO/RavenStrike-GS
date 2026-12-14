@@ -10,7 +10,13 @@ from rfd_bridge.protocol import HEADER
 from rfd_bridge.reliability import CTRL_ACK, CTRL_NACK, unpack_ack
 from rfd_bridge.transport import SerialTransport
 
+from radio_stream import TOPIC, RadioStream
 from wire import CONTRACT
+
+# The Jetson timestamps the lease when it receives the first heartbeat.
+# Allow one second of GS clock lag plus one heartbeat period before commands.
+HEARTBEAT_PERIOD = 0.2
+COMMAND_WARMUP = 1.0 + HEARTBEAT_PERIOD
 
 
 class CaptureTransport(SerialTransport):
@@ -110,6 +116,7 @@ class FieldEngine(BridgeEngine):
 
 class Radio:
     def __init__(self, port, codec):
+        self.terminal = None
         self.codec = codec
         self.events = queue.Queue(maxsize=2048)
         self.overflow = threading.Event()
@@ -139,7 +146,19 @@ class Radio:
         except queue.Full:
             self.overflow.set()
 
+    def open_terminal(self):
+        if self.terminal:
+            self.terminal.close()
+        self.terminal = RadioStream(
+            self.engine, lambda: self.ready and not self.stop.is_set() and not self.engine.lost
+        )
+        return self.terminal, self.terminal.connect()
+
     def receive(self, topic, payload):
+        if topic == TOPIC:
+            if self.terminal:
+                self.terminal.receive(payload)
+            return
         self.event("incoming", topic=topic, payload=payload, arrival_mono=time.monotonic())
 
     def run(self):
@@ -165,13 +184,13 @@ class Radio:
                     linked
                     and not self.overflow.is_set()
                     and first_heartbeat is not None
-                    and time.monotonic() - first_heartbeat >= 0.4
+                    and time.monotonic() - first_heartbeat >= COMMAND_WARMUP
                 )
             if self.engine.lost or self.overflow.is_set():
                 self.engine.close()
                 self.event("link_lost", detail="Disconnect, reconcile UGV state, then reconnect.")
                 return
-            self.stop.wait(0.2)
+            self.stop.wait(HEARTBEAT_PERIOD)
 
     def send(self, topic, msg):
         with self.engine._lock:
@@ -188,6 +207,8 @@ class Radio:
             return mid
 
     def close(self):
+        if self.terminal:
+            self.terminal.close()
         self.stop.set()
         self.worker.join()
         self.engine.close()

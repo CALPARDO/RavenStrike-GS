@@ -68,6 +68,7 @@ from demo_site import SITE, SITE_ZOOM, demo_obstacles
 from display import TargetNames, eastern
 from fsm_panel import FsmPanel
 from health_panel import PROBES, HealthPanel
+from status_strip import StatusStrip
 from lidar import LidarDialog, Reading
 from location import LocationTrack, telemetry_time_ok
 from map_tracks import route_points
@@ -130,6 +131,31 @@ def visible_ports(ports):
     return [p for p in ports if p.vid is not None or not (
         p.device.startswith(("/dev/cu.", "/dev/tty.")) and
         p.device.split(".", 1)[1].casefold() in system)]
+
+
+def radio_ports(ports, dev=Path("/dev")):
+    """Keep manual choices and expose stable names for attached Linux adapters."""
+    ordered = sorted(ports, key=lambda p: (p.vid is None, p.device))
+    raw = [p.device for p in ordered]
+    if not sys.platform.startswith("linux"):
+        return raw
+
+    reserved = dev / "ttyRavenRadio"
+    robot = str(reserved.resolve()) if reserved.is_char_device() else None
+    aliases = {}
+    for path in sorted((dev / "serial/by-id").glob("*")):
+        device = str(path.resolve())
+        if device in raw:
+            aliases.setdefault(device, []).append(str(path))
+
+    # Prefer a separate USB serial adapter over the robot's radio and Pico.
+    adapters = [p.device for p in ordered if p.device != robot and
+                (p.device.startswith("/dev/ttyUSB") or p.vid == 0x0403)]
+    preferred = [aliases.get(device, [device])[0] for device in adapters]
+    if robot in raw:
+        preferred.append(str(reserved))
+    stable = [path for device in raw for path in aliases.get(device, [])]
+    return list(dict.fromkeys(preferred + stable + raw))
 
 
 class EvidencePreview(QLabel):
@@ -322,21 +348,13 @@ class Window(QMainWindow):
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([900, 350])
 
-        footer = QFrame()
-        footer.setObjectName("footer")
-        foot = QHBoxLayout(footer)
-        foot.setContentsMargins(16, 5, 16, 5)
-        self.feedback = label("", "muted")
-        self.feedback.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        foot.addWidget(self.feedback, 1)
-        self.last_update = label("", "muted")
-        foot.addWidget(self.last_update)
-        self.clock = label("", "clock")
-        self.clock.setToolTip("US Eastern time · adjusts for daylight saving")
-        foot.addWidget(self.clock)
-        self.copy_info = self.button(foot, "Copy diagnostics", self.copy_diagnostics)
+        self.strip = StatusStrip(self)
+        self.feedback = self.strip.event
+        self.last_update = self.strip.buttons["age"]
+        self.clock = self.strip.buttons["clock"]
+        self.copy_info = self.button(self.strip.layout(), "Copy diagnostics", self.copy_diagnostics)
         self.copy_info.setObjectName("mapTool")
-        shell.addWidget(footer)
+        shell.addWidget(self.strip)
         self.copy_info.hide()  # Available under Help.
         self.scrim = QFrame(root)
         self.scrim.setObjectName("scrim")
@@ -410,12 +428,19 @@ class Window(QMainWindow):
         drawer.finished.connect(lambda _: self.health_action.setChecked(False))
         details.addWidget(buttons)
 
+    def show_signal(self, name):
+        self.health_action.setChecked(True)
+        panel = self.health_panel
+        panel.categories["Lynx"][0].setChecked(True)
+        panel.scrollToItem(panel.rows[name], QAbstractItemView.ScrollHint.PositionAtCenter)
+        panel.window().raise_()
+
     def map_panel(self, column):
         pane = column
         bar = QHBoxLayout()
         pane.addLayout(bar)
         pane.setContentsMargins(12, 10, 12, 8)
-        self.runway = RunwayMap()
+        self.runway = RunwayMap(mission=True)
         bar.addWidget(self.runway.layer_switch())
         zoom_controls(bar, self.runway.change_zoom, "Map")
         bar.addStretch()
@@ -454,6 +479,7 @@ class Window(QMainWindow):
         self.clear_track.setToolTip("Clear the displayed GPS trail. New fixes start a new trail.")
 
         self.draft_dialog = QDialog(self)
+        self.draft_dialog.rejected.connect(self.invalidate_draft)
         self.draft_dialog.setWindowTitle("Add FOD location")
         pane = QVBoxLayout(self.draft_dialog)
         pane.setContentsMargins(18, 16, 18, 16)
@@ -557,7 +583,7 @@ class Window(QMainWindow):
         pin.setPixmap(icon("target").pixmap(30, 30))
         empty.addWidget(pin, 0, Qt.AlignmentFlag.AlignHCenter)
         empty.addWidget(label("No targets in this session", "field"), 0, Qt.AlignmentFlag.AlignHCenter)
-        hint = label("Click the map to preview a FOD location.", "muted")
+        hint = label("Right-click the map to add FOD.", "muted")
         hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty.addWidget(hint)
@@ -751,8 +777,10 @@ class Window(QMainWindow):
         self.add_target.action.setShortcut("Ctrl+N")
 
         tools = self.menuBar().addMenu("&Tools")
-        action(tools, "Radio connection…", self.radio_dialog.show)
+        action(tools, "Radio…", self.strip.details.open_diagnostics)
         tools.addAction(self.health_action)
+        self.terminal_window = None
+        action(tools, "Terminal…", self.open_terminal)
         action(tools, "LiDAR…", self.open_lidar)
         action(tools, "Run Tests…", self.open_tests)
         action(tools, "Preferences…", self.preferences).setMenuRole(
@@ -795,7 +823,7 @@ class Window(QMainWindow):
             self,
             "Operator guide",
             "Connect the USB radio from the header. Wait for Radio ready, then start a supervised session.\n\n"
-            "Use Add FOD or click the map. Enter ellipsoid altitude, preview the location and send. Select a marker, target row or target event to inspect its history.\n\n"
+            "Use Add FOD or right-click the map and choose Add FOD here. Enter ellipsoid altitude, preview the location and send. Select a marker, target row or target event to inspect its history.\n\n"
             "Finish scanning closes submissions. Review opens automatically. Use Open operator review in the inspector to return to a deferred decision. Abort to base requests a return.\n\n"
             "Open recordings and export evidence from File. Select Simulation in the header to run a seeded Nav2 mission.",
         )
@@ -843,6 +871,11 @@ class Window(QMainWindow):
         follow = QCheckBox("Follow the vehicle when opening the console")
         follow.setChecked(self.settings.value("follow", False, type=bool))
         layout.addWidget(follow)
+        disconnect_ssh = QCheckBox("Disconnect radio SSH when Lynx leaves idle standby")
+        disconnect_ssh.setObjectName("disconnectRadioSSH")
+        disconnect_ssh.setChecked(self.settings.value("rfssh/disconnectOnBusy", True, type=bool))
+        disconnect_ssh.setToolTip("New connections always require idle standby. A stale link still disconnects SSH.")
+        layout.addWidget(disconnect_ssh)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -851,6 +884,7 @@ class Window(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         if dialog.exec():
             self.settings.setValue("follow", follow.isChecked())
+            self.settings.setValue("rfssh/disconnectOnBusy", disconnect_ssh.isChecked())
             self.follow.setChecked(follow.isChecked())
 
     def field_busy(self):
@@ -1234,9 +1268,7 @@ class Window(QMainWindow):
         if location and abs(location[0]) <= 85.0511:
             self.follow.setChecked(False)
             self.tabs.setCurrentWidget(self.map_page)
-            self.runway.initial_view = False
-            self.runway.center = location
-            self.runway.update()
+            self.runway.center_here(location)
         else:
             self.event_line(f"No mappable coordinates available for {name}.")
 
@@ -1286,6 +1318,7 @@ class Window(QMainWindow):
             except OSError as err:
                 self.log_failure(err)
             except (ValueError, RuntimeError) as err:
+                self.strip.warning_until = time.monotonic() + 6
                 self.event_line(str(err))
                 if self.journal:
                     self.journal.log("operator_error", str(err))
@@ -1301,12 +1334,15 @@ class Window(QMainWindow):
     def ports(self):
         previous = self.port.currentText()
         self.port.clear()
-        for p in sorted(visible_ports(list_ports.comports()), key=lambda p: (p.vid is None, p.device)):
-            self.port.addItem(p.device)
+        self.port.addItems(radio_ports(visible_ports(list_ports.comports())))
         if previous:
             self.port.setCurrentText(previous)
+        elif self.port.count():
+            self.port.setCurrentIndex(0)
 
     def connect_radio(self):
+        if self.strip.details.worker:
+            raise ValueError("Wait for radio maintenance to finish.")
         if self.radio:
             if (
                 self.station.operating
@@ -1345,13 +1381,25 @@ class Window(QMainWindow):
         self.track = LocationTrack()
         self.runway.last_known = None
         self.invalidate_draft()
+        self.strip.begin(self.radio)
         self.radio.start()
         self.radio_dialog.accept()
         self.last_rx = None
         self.connect_button.setText("Disconnect")
         self.tick()
 
+    def open_terminal(self):
+        if self.terminal_window is None:
+            from radio_terminal import TerminalWindow
+
+            self.terminal_window = TerminalWindow(self)
+        self.terminal_window.show()
+        self.terminal_window.raise_()
+        self.terminal_window.activateWindow()
+
     def disconnect(self):
+        if self.terminal_window:
+            self.terminal_window.disconnect_session()
         if self.tests_dialog and self.tests_dialog.timer.isActive():
             self.tests_dialog.cancel()
         if self.radio:
@@ -1473,9 +1521,7 @@ class Window(QMainWindow):
 
     def locate_site(self):
         self.follow.setChecked(False)
-        self.runway.initial_view = False
-        self.runway.center = SITE
-        self.runway.zoom = SITE_ZOOM
+        self.runway.show_site()
         self.runway.setCursor(Qt.CursorShape.OpenHandCursor)
         self.runway.failed.clear()
         self.runway.update()
@@ -1483,6 +1529,7 @@ class Window(QMainWindow):
     def locate_robot(self):
         if self.runway.robot:
             self.runway.initial_view = False
+            self.runway.freeze_zoom()
             self.runway.center = self.runway.robot[:2]
             self.runway.failed.clear()
             self.runway.update()
@@ -1706,6 +1753,8 @@ class Window(QMainWindow):
                 detail = data.get("detail", str(data))
                 self.journal.log(event, detail, received=when, fields=data)
                 if event == "ack":
+                    if "turnaround_ms" in data:
+                        self.strip.ack = (when / 1e9, data["turnaround_ms"])
                     self.station.task_ack(data["topic"], data["wire_id"], when)
                 if event not in ("ack", "nack"):
                     self.event_line(event + " " + detail)
@@ -1775,7 +1824,6 @@ class Window(QMainWindow):
             bool(self.runway.targets or tracks.fixes or tracks.ahead or points)
         )
         self.demo_button.setEnabled(self.radio is None)
-        self.clock.setText(eastern() + " ET")
         callsign = (st.callsign or self.port.currentText()) if ready else ""
         self.identity.setText(
             self.identity.fontMetrics().elidedText(callsign, Qt.TextElideMode.ElideRight, 120)
@@ -1904,9 +1952,7 @@ class Window(QMainWindow):
         self.submit.setEnabled(
             scanning and self.draft is not None and all(e.text().strip() for e in self.coords)
         )
-        age = max(0.0, time.monotonic() - self.last_rx) if self.last_rx is not None else None
-        age_text = "" if age is None else f"{int(age * 1000)} ms" if age < 1 else f"{age:.1f} s"
-        self.last_update.setText(f"Last UGV message  {age_text} ago" if age_text else "")
+        self.strip.refresh(self, state, snap)
         note = st.note if st else ""
         if note == "OK_TO_MOVE_FORWARD":
             note = "Waiting for operator review"
@@ -2114,6 +2160,10 @@ class Window(QMainWindow):
         self.update_timeline()
 
     def closeEvent(self, event):
+        if self.strip.details.worker:
+            self.strip.details.raise_()
+            event.ignore()
+            return
         if (
             self.station
             and self.station.operating
@@ -2194,7 +2244,7 @@ if __name__ == "__main__":
                     window.windowHandle(), view.mapTo(window, view.rect().center()), QPoint(0, -120)
                 )
                 assert view.zoom == SITE_ZOOM - 1
-                app.processEvents()
+                QTest.qWait(280)
                 center = view.rect().center()
                 QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=center)
                 QTest.mouseMove(view, center + QPoint(360, 65))
@@ -2205,6 +2255,7 @@ if __name__ == "__main__":
                 QTest.wheelEvent(
                     window.windowHandle(), view.mapTo(window, view.rect().center()), QPoint(0, -120)
                 )
+                QTest.qWait(280)
                 wait_for_tile("Satellite", SITE_ZOOM - 2)
                 window.locate_site()
                 app.processEvents()
@@ -2217,6 +2268,16 @@ if __name__ == "__main__":
                 QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=center)
                 assert not window.draft_dialog.isVisible()
                 QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=center)
+                assert not window.draft_dialog.isVisible()
+                from PySide6.QtGui import QContextMenuEvent
+
+                app.sendEvent(view, QContextMenuEvent(
+                    QContextMenuEvent.Reason.Mouse, center, view.mapToGlobal(center)
+                ))
+                menu = app.activePopupWidget()
+                assert menu.actions()[0].text() == "Add FOD here…"
+                QTest.mouseClick(menu, Qt.MouseButton.LeftButton,
+                                 pos=menu.actionGeometry(menu.actions()[0]).center())
                 assert window.draft_dialog.isVisible()
                 window.draft_dialog.close()
                 for _ in range(4):
@@ -2231,6 +2292,12 @@ if __name__ == "__main__":
                     QTest.mouseClick(buttons["Satellite"], Qt.MouseButton.LeftButton)
                 QTest.mouseClick(buttons["Street"], Qt.MouseButton.LeftButton)
                 wait_for_tile("Street", view.zoom)
+            window.open_terminal()
+            terminal = window.terminal_window
+            terminal.connect_button.click()
+            if not terminal.isWindow() or terminal.session:
+                raise RuntimeError("Offline radio terminal opened an SSH session")
+            terminal.close()
             window.sim_button.click()
             if window.map_page.currentWidget() is not window.sim_view or window.launch_app.isEnabled():
                 raise RuntimeError("Offline simulation workspace is unavailable or armed")

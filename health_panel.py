@@ -150,7 +150,7 @@ class HealthPanel(QTableWidget):
         self.lynx = {}
         self.pico = None
         self.imu_yaw = self.gnss_course = None
-        self.router = None
+        self.router = self.system = self.satellites = None
         self.setAccessibleName("Subsystem health table")
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(27)
@@ -246,7 +246,7 @@ class HealthPanel(QTableWidget):
         self.pico = None
         self.lynx.clear()
         self.imu_yaw = self.gnss_course = None
-        self.router = None
+        self.router = self.system = self.satellites = None
         self.observed.clear()
         self.values.clear()
         self.diag_received = 0
@@ -260,6 +260,8 @@ class HealthPanel(QTableWidget):
         self.lynx.clear()
         self.imu_yaw = self.gnss_course = None
         self.router = (ns / 1e9, router_reading(data["g"])) if "g" in data else None
+        self.satellites = data["g"][1] if self.router and self.router[1][0] == 1 else None
+        self.system = None
         course = data.get("cog")
         if (self.router and self.router[1][0] == 1 and type(course) is int
                 and 0 <= course < 3600 and (data["g"][4] or 0) >= 50):
@@ -268,6 +270,8 @@ class HealthPanel(QTableWidget):
             if key in data:
                 self.lynx[name] = lynx_reading(key, data[key])
                 self.observed[name] = ns / 1e9
+                if key == "s" and self.lynx[name][0] == 1:
+                    self.system = tuple(data[key])
                 if key == "i" and self.lynx[name][0] == 1 and abs(data[key][2]) <= 1800:
                     self.imu_yaw = (ns / 1e9, data[key][2] / 10)
 
@@ -323,7 +327,7 @@ class HealthPanel(QTableWidget):
             # A basic status after a gap cannot confirm earlier optional readings.
             self.lynx.clear()
             self.imu_yaw = self.gnss_course = None
-            self.router = None
+            self.router = self.system = self.satellites = None
             self.field_controls = self.remote_trigger = False
             self.waiting_for = ""
             self.diag_received = 0

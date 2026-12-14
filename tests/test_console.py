@@ -67,25 +67,68 @@ def test_map_native_pinch(window):
         assert QApplication.sendEvent(view, event)
         assert event.isAccepted()
 
+    anchor = view.location_at(pos)
     send(native.BeginNativeGesture)
     send(native.ZoomNativeGesture, 0.15)
-    assert view.zoom == initial
-    send(native.ZoomNativeGesture, 0.20)
-    assert view.zoom == initial
-    send(native.ZoomNativeGesture, 0.25)
-    assert view.zoom == initial + 1
+    assert view.zoom == pytest.approx(initial + .3)
+    view._motion.setCurrentTime(35)
+    assert initial < view._level < view.zoom
+    before = view._level
+    view.change_zoom(1, pos)
+    assert view._level == before
+    send(native.ZoomNativeGesture, -0.15)
+    assert view._level == before
     send(native.EndNativeGesture)
+    QTest.qWait(160)
+    assert view._level == pytest.approx(initial + 1)
+    assert view.location_at(pos) == pytest.approx(anchor, abs=1e-8)
     send(native.BeginNativeGesture)
-    send(native.ZoomNativeGesture, 0.45)
-    assert view.zoom == initial + 1  # previous gesture's remainder was cleared
+    send(native.ZoomNativeGesture, -0.5)
     send(native.EndNativeGesture)
-    send(native.BeginNativeGesture)
-    send(native.ZoomNativeGesture, -0.26)
-    assert view.zoom == initial + 1
-    send(native.ZoomNativeGesture, -0.26)
-    send(native.EndNativeGesture)
-    assert view.zoom == initial and view.center == SITE
+    QTest.qWait(160)
+    assert view._level == pytest.approx(initial)
+    assert view.center == pytest.approx(SITE, abs=1e-8)
     assert not view.targets
+
+
+def map_menu(view, pos):
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, view.mapToGlobal(pos))
+    QApplication.sendEvent(view, event)
+    menu = QApplication.activePopupWidget()
+    assert event.isAccepted() and menu
+    return menu
+
+
+def choose_map_action(menu, text):
+    action = next(a for a in menu.actions() if a.text() == text)
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+
+
+def test_map_menu_and_zoom_anchor(window):
+    view = window.runway
+    pos = QPoint(75, 65)
+    lat, lon = view.location_at(QPointF(pos))
+    level = view.zoom
+    QTest.wheelEvent(window.windowHandle(), view.mapTo(window, pos), QPoint(0, 120))
+    view._motion.setCurrentTime(75)
+    assert level < view._level < level + 1
+    assert view.location_at(QPointF(pos)) == pytest.approx((lat, lon), abs=1e-8)
+    QTest.qWait(250)
+    assert view._level == level + 1
+    choose_map_action(map_menu(view, pos), "Copy coordinates")
+    assert QApplication.clipboard().text() == f"{lat:.7f}, {lon:.7f}"
+    choose_map_action(map_menu(view, pos), "Center here")
+    assert view.center == pytest.approx((lat, lon), abs=1e-8)
+    assert not window.draft_dialog.isVisible() and not window.draft
+    view.targets = {"west": view.center}
+    menu = map_menu(view, view.rect().center())
+    assert menu.actions()[0].text().startswith("Inspect ")
+    assert not any("Add FOD" in a.text() for a in menu.actions())
+    menu.close()
+    view.change_zoom(-2)
+    window.locate_site()
+    QTest.qWait(250)
+    assert view.center == SITE and view._level == level
 
 
 def test_light_map_preview_without_radio(window):
@@ -617,6 +660,8 @@ def test_workspace_map_selection_and_shared_actions(window, monkeypatch):
     QTest.mouseClick(w.runway, Qt.MouseButton.LeftButton, pos=w.runway.rect().center())
     assert w.tasks.selectedItems()[0].text() == "fod-west"
     QTest.mouseClick(w.runway, Qt.MouseButton.LeftButton, pos=QPoint(20, 40))
+    assert not w.draft_dialog.isVisible()
+    choose_map_action(map_menu(w.runway, QPoint(20, 40)), "Add FOD here…")
     assert w.draft_dialog.isVisible()
     assert all(field.text() for field in w.coords[:2])
     assert w.draft is not None and not w.submit.action.isEnabled()
@@ -1294,11 +1339,16 @@ def test_router_map_only(window):
     assert panel.rows["GNSS"].text() == "Waiting for fix"
     panel.display("Radio ready", msg, now/1e9)
     assert panel.rows["GNSS"].text() == "Map only"
+    w.strip.update_field(panel, msg)
+    gnss = w.strip.buttons["gnss"]
+    assert gnss.text() == "Map · 9 sat" and "HDOP 0.87" in gnss.toolTip()
     assert age.text() == "Just now"
     assert panel.values["GNSS"] == "RUTM50 · 9 sat · HDOP 0.87 · 18.2 m MSL · 0.51 m/s"
     msg.health = 3 << status.GNSS
     panel.display("Radio ready", msg, now/1e9)
     assert panel.rows["GNSS"].text() == "Unhealthy" and age.text() == "—"
+    w.strip.update_field(panel, msg)
+    assert gnss.text() == "GNSS Unhealthy" and "RUTM50" not in gnss.toolTip()
     msg.health = 0
     panel.lynx_sample({"g": [2, 9, 87, 182, 51]}, now - 9_000_000_000)
     panel.display("Radio ready", msg, now/1e9)
@@ -1419,11 +1469,15 @@ def test_preferences_and_view_menu(window, tmp_path):
     def save_follow():
         dialog = QApplication.activeModalWidget()
         dialog.findChild(gs.QCheckBox).setChecked(True)
+        disconnect = dialog.findChild(gs.QCheckBox, "disconnectRadioSSH")
+        assert disconnect.isChecked()
+        disconnect.setChecked(False)
         dialog.accept()
 
     QTimer.singleShot(0, save_follow)
     w.preferences()
     assert w.settings.value("follow", type=bool) and w.follow.isChecked()
+    assert not w.settings.value("rfssh/disconnectOnBusy", True, type=bool)
     view = next(a.menu() for a in w.menuBar().actions() if a.text() == "&View")
     for index, action in enumerate(view.actions()[:3]):
         action.trigger()
@@ -1437,7 +1491,12 @@ def test_tools_and_help_actions(window, monkeypatch):
     w = window
     menus = {a.text(): a.menu() for a in w.menuBar().actions()}
     tools = {a.text(): a for a in menus["&Tools"].actions()}
-    tools["Radio connection…"].trigger()
+    tools["Radio…"].trigger()
+    radio_tool = w.strip.details
+    assert radio_tool.isVisible() and not w.radio_dialog.isVisible()
+    assert [radio_tool.tabs.tabText(i) for i in range(3)] == ["Diagnostics", "GS radio", "Lynx radio"]
+    radio_tool.reject()
+    w.link.click()
     assert w.radio_dialog.isVisible()
     monkeypatch.setattr(gs.list_ports, "comports", lambda: [
         SimpleNamespace(vid=None, device="system"),
@@ -1625,3 +1684,252 @@ def test_system_ports_are_only_hidden_on_mac(monkeypatch):
         assert gs.visible_ports(items) == items
     monkeypatch.setattr(sys, "platform", "darwin")
     assert gs.visible_ports(items) == items[4:]
+
+
+@pytest.fixture
+def strip_window(layout_window, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    w = layout_window
+    monkeypatch.setattr(gs.Radio, "start", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "close", lambda self: None)
+    w.strip.settings = QSettings(str(tmp_path / "strip.ini"), QSettings.Format.IniFormat)
+    w.strip.show_all()
+    w.resize(1440, 900)
+    w.port.setCurrentText("fixture")
+    w.connect_radio()
+    w.radio.ready = True
+    status = w.codec.types["FieldStatus"]
+    detail = '|h1:[[0,0,0,0,0,0,0,0,0,0,0],42,200,0]|l1:{"s":[24,46,38,22]}'
+    msg = status(w.codec.stamp(), "", "", "idle", detail, 88, 0, True,
+                 status.FSM_NAVIGATION_MODE, 0x5555)
+    w.radio.receive(24, w.codec.encode(msg))
+    w.tick()
+    QApplication.processEvents()
+    return w
+
+
+def test_status_strip_passive_traffic_and_reset(strip_window):
+    w = strip_window
+    strip = w.strip
+    engine = w.radio.engine
+    engine.bytes_tx, engine.bytes_rx = 300, 1200
+    start = time.monotonic()
+    strip.previous = (start, 0, 0)
+    strip.update_radio(engine, "Radio ready", start + 2)
+    assert strip.history[-1][1:] == pytest.approx((1.2, 4.8))
+    assert not strip.buttons["traffic"].icon().isNull()
+    w.radio.event("ack", topic=7, wire_id=12, turnaround_ms=82.2)
+    w.tick()
+    assert strip.buttons["ack"].text() == "ACK 82 ms"
+    strip.buttons["traffic"].click()
+    assert strip.details.isVisible()
+    assert strip.readings["Total received"].text() == "1.2 kB"
+    assert not engine.ping_replies
+    strip.ack = (time.time() - 11, 82)
+    w.tick()
+    assert strip.buttons["ack"].text() == "ACK —"
+    w.disconnect()
+    assert strip.details.isVisible() and strip.readings["Connection"].text() == "Disconnected"
+    assert all(b.isHidden() for k, b in strip.buttons.items() if k != "clock")
+    w.connect_radio()
+    assert not strip.history and strip.ack is None
+    assert strip.buttons["traffic"].icon().isNull()
+
+
+def test_status_strip_field_sources_and_age(strip_window):
+    w = strip_window
+    buttons = w.strip.buttons
+    panel = w.health_panel
+    assert buttons["speed"].text() == "0.42 m/s"
+    assert "CPU 24%" in buttons["pc"].text() and "46°C" in buttons["pc"].text()
+    assert buttons["gnss"].text() == "GNSS Healthy"
+    buttons["pc"].click()
+    assert panel.isVisible() and not panel.isRowHidden(panel.rows["Onboard PC"].row())
+    panel.window().close()
+    panel.diag_received -= 9
+    panel.observed["Onboard PC"] -= 9
+    w.tick()
+    assert buttons["speed"].text() == "— m/s"
+    assert "24%" not in buttons["pc"].text()
+    w.app_received -= 4
+    w.tick()
+    assert buttons["gnss"].text() == "GNSS —"
+    w.simulation = True
+    w.tick()
+    assert all(buttons[k].isHidden() for k in ("speed", "pc", "gnss"))
+
+
+def test_status_strip_adapts_and_preserves_activity(strip_window):
+    w = strip_window
+    strip = w.strip
+    buttons = strip.buttons
+    w.event_line("Long event " * 100)
+    for width in (1024, 1440):
+        w.resize(width, 800)
+        w.tick()
+        QApplication.processEvents()
+        assert w.width() == width
+        assert strip.event.width() >= 150
+        assert buttons["age"].isVisible() and buttons["speed"].isVisible()
+        assert all(b.width() >= b.sizeHint().width() for b in buttons.values() if b.isVisible())
+    assert buttons["pc"].isVisible()
+    strip.options["speed"].setChecked(False)
+    assert buttons["speed"].isHidden()
+    assert not strip.settings.value("footer/speed", True, type=bool)
+    strip.show_all()
+    assert buttons["speed"].isVisible()
+    strip.event.click()
+    assert w.tabs.currentWidget() == w.activity
+    w.journal.start_recording()
+    w.tick()
+    assert buttons["log"].text().startswith("● REC ")
+    w.journal.stop_recording()
+    w.tick()
+    assert buttons["log"].text().startswith("LOG ")
+
+
+def test_radio_editor(window, monkeypatch, tmp_path):
+    import radio_tool
+    from test_modem import pair
+
+    w = window
+    tool = w.strip.details
+    monkeypatch.setattr(radio_tool, "backup_folder", lambda: tmp_path / "backups")
+    tool.open_diagnostics()
+    tool.tabs.setCurrentIndex(1)
+    w.port.setCurrentText("fixture")
+    assert tool.read.isEnabled()
+    tool.source = "fixture"
+    tool.populate(pair())
+    local, remote = tool.editors
+    assert not set(local.inputs) & {0, 1, 5, 6, 8, 9, 10, 13, 15}
+    local.inputs[3].setValue(88)
+    assert not tool.apply.isEnabled() and tool.match.isEnabled()
+    assert "must match" in tool.notice.text()
+    local.inputs[4].setValue(8)
+    tool.match.click()
+    assert remote.edits() == {3: 88} and tool.apply.isEnabled()
+    tool.reset.click()
+    assert not local.edits() and not remote.edits()
+    w.port.setCurrentText("different")
+    assert not tool.radios and not tool.apply.isVisible()
+    monkeypatch.setattr(gs.Radio, "start", lambda self: None)
+    monkeypatch.setattr(gs.Radio, "close", lambda self: None)
+    w.connect_radio()
+    assert not tool.read.isEnabled()
+    tool.start("different")
+    assert tool.worker is None
+
+
+def test_radio_maintenance_worker(window, monkeypatch, tmp_path):
+    import radio_tool
+    import threading
+    from test_modem import pair
+
+    tool = window.strip.details
+    window.port.setCurrentText("fixture")
+    tool.open_diagnostics()
+    tool.tabs.setCurrentIndex(2)
+    monkeypatch.setattr(radio_tool, "backup_folder", lambda: tmp_path)
+    gate = threading.Event()
+    calls = []
+
+    def run(port, before, changes, progress):
+        calls.append((port, changes))
+        gate.wait(3)
+        return pair()
+
+    monkeypatch.setattr(radio_tool, "maintain", run)
+    tool.populate(pair())
+    tool.start("fixture", tool.radios, ({}, {7: 1}))
+    try:
+        assert window.property("modemBusy")
+        assert not window.link.isEnabled()
+        with pytest.raises(ValueError, match="maintenance"):
+            window.connect_radio()
+        assert not tool.close() and not window.close()
+        tool.start("fixture")
+    finally:
+        gate.set()
+        assert tool.worker.wait(4000)
+        QApplication.processEvents()
+    assert tool.worker is None and window.link.isEnabled()
+    assert not window.property("modemBusy")
+    assert calls == [("fixture", ({}, {7: 1}))]
+    backup, = tmp_path.glob("pair-*.json")
+    saved = json.loads(backup.read_text())
+    assert saved["Lynx"]["requested"] == {"7": 1}
+    assert saved["GS"]["before"]["uid"] == pair()[0].uid
+
+
+def test_radio_review_requires_confirmation(window, monkeypatch):
+    from PySide6.QtWidgets import QCheckBox
+    from test_modem import pair
+
+    tool = window.strip.details
+    window.port.setCurrentText("fixture")
+    tool.open_diagnostics()
+    tool.tabs.setCurrentIndex(1)
+    tool.source = "fixture"
+    tool.populate(pair())
+    tool.editors[0].inputs[7].setCurrentIndex(1)
+    calls = []
+    monkeypatch.setattr(tool, "start", lambda *args: calls.append(args))
+    states = []
+
+    def inspect():
+        dialog = QApplication.activeModalWidget()
+        try:
+            save = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Save and restart")
+            states.append(save.isEnabled())
+            dialog.findChild(QCheckBox).click()
+            states.append(save.isEnabled())
+            save.click()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, inspect)
+    tool.apply.click()
+    assert states == [False, True]
+    assert calls == [("fixture", tool.radios, ({7: 1}, {}))]
+
+
+def test_standalone_radio_terminal(window):
+    tools = next(a.menu() for a in window.menuBar().actions() if a.text() == "&Tools")
+    action = next(a for a in tools.actions() if a.text() == "Terminal…")
+    action.trigger()
+    terminal = window.terminal_window
+    assert terminal.isWindow() and terminal.isVisible()
+    terminal.connect_button.click()
+    assert terminal.session is None and "standby" in terminal.status.text()
+    terminal.close()
+    action.trigger()
+    assert window.terminal_window is terminal
+    terminal.close()
+
+
+def test_terminal_keys_and_rendering(window):
+    from terminal_view import TerminalView
+
+    view = TerminalView()
+    view.resize(720, 400)
+    view.show()
+    QApplication.processEvents()
+    sent = []
+    view.inputBytes.connect(sent.append)
+    view.feed(b"\x1b[c\x1b[32mjetson\x1b[0m$ ")
+    assert not sent and view.toPlainText().startswith("jetson$ ")
+    QTest.keyClicks(view, "ls")
+    QTest.keyClick(view, Qt.Key_Tab)
+    QTest.keyClick(view, Qt.Key_Return)
+    QTest.keyClick(view, Qt.Key_C, Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier)
+    QTest.keyClick(view, Qt.Key_Up)
+    assert b"".join(sent) == b"ls\t\r\x03\x1b[A"
+    assert "ls" not in view.toPlainText()
+    view.feed(b"\x1b[?1049hfull-screen\x1b[?1049l")
+    assert view.toPlainText().startswith("jetson$ ")
+    view.feed(b"\r\n" + b"test\r\n" * 80)
+    assert view.blockCount() > view.screen.lines and "jetson$" in view.toPlainText()
+    view.close()

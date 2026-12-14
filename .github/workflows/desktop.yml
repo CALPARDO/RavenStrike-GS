@@ -125,7 +125,11 @@ jobs:
         run: bash tools/macos/identity.sh
       - name: Build portable update helper
         if: runner.os != 'macOS'
-        run: python -m PyInstaller --noconfirm --onefile --console --name install-update desktop_install.py
+        run: |
+          set --
+          # Strip the bundled libraries before embedding them in the one-file installer.
+          if [[ "$RUNNER_OS" == Linux ]]; then set -- --strip; fi
+          python -m PyInstaller "$@" --noconfirm --onefile --console --name install-update desktop_install.py
       - name: Build desktop application
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
@@ -141,7 +145,8 @@ jobs:
           if [[ "$RUNNER_OS" != macOS ]]; then
             helper=dist/install-update
             if [[ "$RUNNER_OS" == Windows ]]; then helper+=.exe; fi
-            set -- --add-binary "$helper:."
+            # PyNaCl loads the CFFI extension dynamically from its native module.
+            set -- --add-binary "$helper:." --hidden-import _cffi_backend
             if [[ -n "${GS_BUILD_NUMBER:-}" ]]; then
               python desktop_release.py configure "$PLATFORM"
               set -- "$@" --add-data desktop-release.json:.
@@ -152,8 +157,13 @@ jobs:
           fi
           python -m PyInstaller "$@" --noconfirm --windowed --onedir --name RavenStrike-GS \
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
-            --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
+            --hidden-import _cffi_backend --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
+      - name: Remove Linux library debug symbols
+        if: runner.os == 'Linux'
+        run: |
+          # Never strip PyInstaller executables after their archives have been appended.
+          find dist/RavenStrike-GS/_internal -type f -name '*.so*' -exec strip --strip-debug {} +
       - name: Embed and sign the Mac updater
         if: env.SIGN_MAC == 'true'
         env:

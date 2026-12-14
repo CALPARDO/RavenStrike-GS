@@ -3,6 +3,7 @@
 import atexit
 import base64
 import hashlib
+import io
 import json
 import queue
 import shutil
@@ -98,7 +99,17 @@ def check(current, live, open_url=fetch, *, target=None):
 
 
 def attach(window, menu, bar):
-    if not getattr(sys, "frozen", False) or "--self-test" in sys.argv:
+    if not getattr(sys, "frozen", False):
+        return None
+    if "--self-test" in sys.argv:
+        # Exercise the real verifier inside the frozen app, offline and without staging.
+        from nacl.signing import SigningKey
+
+        key = SigningKey.generate()
+        current = {"tag": "v1.0.0", "public": base64.b64encode(bytes(key.verify_key)).decode()}
+        signed = key.sign(b'{"tag":"v1.0.0"}')
+        payload = json.dumps({"signed": base64.b64encode(signed).decode()}).encode()
+        check(current, Path(sys.executable).parent, lambda url: io.BytesIO(payload))
         return None
     stamp = Path(__file__).with_name(STAMP)
     if not stamp.is_file():
@@ -136,8 +147,11 @@ class Updates:
     def rs_link(self, connected):
         return not (connected and self.installer)
 
+    def radio_idle(self):
+        return self.window.radio is None and self.window.property("modemBusy") is not True
+
     def available(self):
-        return self.window.radio is None and not (
+        return self.radio_idle() and not (
             self.worker or self.ready or self.installer
         )
 
@@ -163,7 +177,7 @@ class Updates:
         self.refresh()
 
     def refresh(self):
-        idle = self.window.radio is None and not self.installer
+        idle = self.radio_idle() and not self.installer
         try:
             self.ready, error = self.results.get_nowait()
         except queue.Empty:
@@ -194,7 +208,7 @@ class Updates:
         )
 
     def install(self):
-        if not self.ready or self.window.radio is not None or self.installer:
+        if not self.ready or not self.radio_idle() or self.installer:
             return
         tag, stage, cleanup = self.ready
         answer = QMessageBox.question(
@@ -204,7 +218,7 @@ class Updates:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if answer != QMessageBox.StandardButton.Yes or self.window.radio is not None:
+        if answer != QMessageBox.StandardButton.Yes or not self.radio_idle():
             return
         try:
             self.installer = subprocess.Popen(

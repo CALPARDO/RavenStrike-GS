@@ -77,9 +77,12 @@ class Updates:
         self.timer.start(1000)
         self.refresh()
 
+    def radio_idle(self):
+        return self.window.radio is None and self.window.property("modemBusy") is not True
+
     def available(self):
         return (
-            self.window.radio is None
+            self.radio_idle()
             and not self.bridge.rs_ready()
             and bool(self.bridge.rs_can_check())
         )
@@ -105,7 +108,7 @@ class Updates:
     def refresh(self):
         self.channels.refresh()
         version = self.bridge.rs_ready()
-        idle = self.window.radio is None
+        idle = self.radio_idle()
         self.button.setVisible(bool(version))
         self.button.setEnabled(idle)
         self.button.setToolTip(
@@ -119,7 +122,7 @@ class Updates:
         self.check.setText("Install Update…" if version else "Check for Updates…")
 
     def run_check(self):
-        if self.window.radio is not None:
+        if not self.radio_idle():
             return
         if self.bridge.rs_ready():
             self.install()
@@ -128,7 +131,7 @@ class Updates:
 
     def install(self):
         version = self.bridge.rs_ready()
-        if not version or self.window.radio is not None:
+        if not version or not self.radio_idle():
             return
         result = QMessageBox.question(
             self.window,
@@ -138,5 +141,5 @@ class Updates:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if result == QMessageBox.StandardButton.Yes and self.window.radio is None:
+        if result == QMessageBox.StandardButton.Yes and self.radio_idle():
             self.bridge.rs_install()

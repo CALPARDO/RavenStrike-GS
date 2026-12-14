@@ -97,6 +97,14 @@ def field_theme(app):
         QMenu::item:disabled, QMenu::item:disabled:selected, QMenuBar::item:disabled { color: #858e93; background: transparent; }
         QMenu::item:enabled:selected { background-color: #d8eeea; color: #134e47; }
         QFrame#footer { border-top: 1px solid #d3dee8; }
+        QFrame#footer QToolButton { background: transparent; border: 1px solid transparent;
+            border-left-color: #d9e3ea; color: #26445e; font-size: 12px; font-weight: 600;
+            padding: 3px 7px; }
+        QFrame#footer QToolButton#latestEvent { color: #51657b; border-left-color: transparent; font-weight: 450; }
+        QFrame#footer QToolButton#traffic { color: #006d65; }
+        QFrame#footer QToolButton#clock, QFrame#footer QToolButton#elapsed { font-family: monospace; }
+        QFrame#footer QToolButton:hover { background: #e4eff4; border-radius: 4px; }
+        QFrame#footer QToolButton:focus { border: 1px solid #18a899; }
         QFrame#card, QTabWidget::pane { border: 1px solid #d3dee8; border-radius: 7px; }
         QLabel#brand { font-size: 21px; font-weight: 700; color: #f3fbfb; }
         QLabel#planKey, QLabel#trackKey { font-weight: 650; padding: 2px 6px; }
@@ -121,6 +129,9 @@ def field_theme(app):
         QLabel#closed { background: #e4eceb; color: #445f5d; border-radius: 9px; padding: 3px 9px; }
         QToolButton#healthToggle { background: white; color: #1d3854; border: 1px solid #b6c6d6; border-radius: 5px; padding: 4px 8px; }
         QToolButton#healthToggle:checked { background: #d8eeea; border-color: #41847d; }
+        QWidget#modemForm { background: white; }
+        QWidget#modemForm QSpinBox { background: white; border: 1px solid #b6c6d6; border-radius: 4px; padding: 4px; }
+        QWidget#modemForm QSpinBox:focus { border-color: #13877c; }
         QFrame#telemetry { background: #fff; border: 1px solid #d3dfe0; border-radius: 5px; }
         QPlainTextEdit#timeline { background: #f7f9fa; border: 0; border-left: 2px solid #b6cbce; border-radius: 0; padding-left: 7px; }
         QFrame#rule { color: #c6d2d4; max-height: 16px; }

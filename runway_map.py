@@ -7,23 +7,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import (
+    QEasingCurve,
     QEvent,
     QPointF,
     QProcess,
     QRect,
     QRectF,
+    QSignalBlocker,
     Qt,
     QTimer,
     QUrl,
     QUrlQuery,
+    QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QWidget,
 )
@@ -79,7 +83,7 @@ class RunwayMap(QWidget):
     targetPicked = Signal(str)
     panned = Signal()
 
-    def __init__(self):
+    def __init__(self, *, mission=False):
         super().__init__()
         self.setMinimumHeight(195)
         self.center = SITE
@@ -93,8 +97,14 @@ class RunwayMap(QWidget):
         self.tracks = MapTracks()
         self.preview_location = self.drag = None
         self.drag_moved = False
-        self._pinch = 0.0
-        self.zoom = SITE_ZOOM
+        self.mission = mission
+        self.zoom = self._level = SITE_ZOOM
+        self._motion = QVariantAnimation(self)
+        self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._motion.setStartValue(0.0)
+        self._motion.setEndValue(1.0)
+        self._motion.valueChanged.connect(self._zoom_frame)
+        self._anchor = None
         self.targets = {}
         self.target_name = TargetNames()
         self.active = ""
@@ -151,20 +161,21 @@ class RunwayMap(QWidget):
         if not (-85.0511 <= lat <= 85.0511 and -180 <= lon <= 180):
             raise ValueError("The map covers latitudes within ±85.05°.")
         self.initial_view = False
+        self.freeze_zoom()
         self.preview_location = self.center = lat, lon
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.failed.clear()
         self.update()
 
     def pixel(self, lat, lon):
-        n = 256 * 2**self.zoom
+        n = 256 * 2**self._level
         angle = math.radians(max(-85.0511, min(85.0511, lat)))
         return (lon + 180) / 360 * n, (1 - math.asinh(math.tan(angle)) / math.pi) * n / 2
 
     def screen_point(self, location):
         cx, cy = self.pixel(*self.center)
         x, y = self.pixel(*location)
-        width = 256 * 2**self.zoom
+        width = 256 * 2**self._level
         return QPointF(
             self.width() / 2 + (x - cx + width / 2) % width - width / 2,
             self.height() / 2 + y - cy,
@@ -180,6 +191,7 @@ class RunwayMap(QWidget):
         if not points:
             return
         self.initial_view = False
+        self.freeze_zoom()
         # Cut the longitude circle at its largest gap so targets across 180° stay together.
         lons = sorted(lon % 360 for _, lon in points)
         gaps = [b - a for a, b in zip(lons, lons[1:] + [lons[0] + 360])]
@@ -189,7 +201,7 @@ class RunwayMap(QWidget):
         ys = [math.asinh(math.tan(math.radians(lat))) for lat, _ in points]
         self.center = math.degrees(math.atan(math.sinh((min(ys) + max(ys)) / 2))), lon
         for zoom in range(24, 2, -1):
-            self.zoom = zoom
+            self.zoom = self._level = zoom
             if all(
                 self.rect().adjusted(30, 20, -30, -20).contains(self.screen_point(p).toPoint())
                 for p in points
@@ -222,6 +234,7 @@ class RunwayMap(QWidget):
         self.worker_guard.start(30000)
 
     def stop_tiles(self):
+        self.freeze_zoom()
         self.fetch.stop()
         if self.worker.state() != QProcess.ProcessState.NotRunning:
             self.worker.kill()
@@ -273,7 +286,7 @@ class RunwayMap(QWidget):
         self.update_attribution()
 
     def reset_view(self):
-        self.center, self.zoom = SITE, SITE_ZOOM
+        self.show_site()
         self.initial_view = True
         self.obstacles = ()
         self.preview_location = self.drag = None
@@ -286,39 +299,119 @@ class RunwayMap(QWidget):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.update()
 
-    def change_zoom(self, steps):
-        if self.center:
-            self.initial_view = False
-            self.zoom = max(3, min(24, self.zoom + steps))
-            self.update()
+    def show_site(self):
+        self._motion.stop()
+        self.center = SITE
+        self.zoom = self._level = SITE_ZOOM
+        self.initial_view = False
+        self.failed.clear()
+        self.update()
+
+    def freeze_zoom(self):
+        self._motion.stop()
+        self.zoom = self._level
+
+    def location_at(self, pos):
+        x, y = self.pixel(*self.center)
+        size = 256 * 2**self._level
+        fy = max(0, min(1, (y + pos.y() - self.height() / 2) / size))
+        lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * fy))))
+        lon = (x + pos.x() - self.width() / 2) / size * 360 % 360 - 180
+        return max(-85.0511, min(85.0511, lat)), lon
+
+    def _zoom_frame(self, progress):
+        level = self._start_level + (self.zoom - self._start_level) * progress
+        if self._anchor is not None:
+            # Shift the center in the old projection before changing the scale.
+            mid = QPointF(self.width() / 2, self.height() / 2)
+            offset = (self._anchor - mid) * (1 - 2 ** (self._level - level))
+            self.center = self.location_at(mid + offset)
+        self._level = level
+        self.update()
+
+    def change_zoom(self, steps, anchor=None, *, continuous=False):
+        if self.drag or not steps:
+            return
+        target = max(3.0, min(24.0, self.zoom + steps))
+        if target == self.zoom:
+            return
+        self.initial_view = False
+        self._motion.stop()
+        self.zoom = target
+        self._anchor = QPointF(anchor) if anchor is not None else None
+        if self._anchor is not None:
+            self.panned.emit()
+        # Changing duration can emit a frame at the previous animation's time.
+        with QSignalBlocker(self._motion):
+            self._motion.setCurrentTime(0)
+            self._motion.setDuration(95 if continuous else 205)
+        self._start_level = self._level
+        self._motion.start()
 
     def event(self, event):
         if event.type() == QEvent.Type.NativeGesture:
             gesture = event.gestureType()
             native = Qt.NativeGestureType
-            if gesture in (native.BeginNativeGesture, native.EndNativeGesture):
-                self._pinch = 0.0
-            elif gesture == native.ZoomNativeGesture:
-                # macOS sends many small magnification deltas per pinch.
-                # Keep the remainder between whole tile zoom steps.
-                self._pinch += event.value()
-                steps = math.trunc(self._pinch / self.PINCH_PER_LEVEL)
-                if steps:
-                    self._pinch -= steps * self.PINCH_PER_LEVEL
-                    self.change_zoom(steps)
-            else:
+            if gesture == native.ZoomNativeGesture:
+                self.change_zoom(
+                    event.value() / self.PINCH_PER_LEVEL, event.position(), continuous=True
+                )
+            elif gesture not in (native.BeginNativeGesture, native.EndNativeGesture):
                 return super().event(event)
             event.accept()
             return True
         return super().event(event)
 
     def wheelEvent(self, event):
-        if event.angleDelta().y():
-            self.change_zoom(1 if event.angleDelta().y() > 0 else -1)
+        pixels = event.pixelDelta().y()
+        angle = event.angleDelta().y()
+        self.change_zoom(
+            pixels / 300 if pixels else angle / 120,
+            event.position(),
+            continuous=bool(pixels) or abs(angle) < 120,
+        )
+        event.accept()
+
+    def target_at(self, pos):
+        def distance(key):
+            return (self.screen_point(self.targets[key]) - pos).manhattanLength()
+
+        nearest = min(self.targets, key=distance, default=None)
+        return nearest if nearest is not None and distance(nearest) <= 12 else None
+
+    def center_here(self, location):
+        self.freeze_zoom()
+        self.initial_view = False
+        self.panned.emit()
+        self.center = location
+        self.update()
+
+    def contextMenuEvent(self, event):
+        self.freeze_zoom()
+        pos = QPointF(event.pos())
+        target = self.target_at(pos)
+        location = self.targets[target] if target is not None else self.location_at(pos)
+        lat, lon = location
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        if self.mission:
+            if target is None:
+                menu.addAction("Add FOD here…", lambda: self.pointPicked.emit(lat, lon))
+            else:
+                menu.addAction(
+                    "Inspect " + self.target_name(target), lambda: self.targetPicked.emit(target)
+                )
+            menu.addSeparator()
+        menu.addAction(
+            "Copy coordinates", lambda: QApplication.clipboard().setText(f"{lat:.7f}, {lon:.7f}")
+        )
+        menu.addAction("Center here", lambda: self.center_here(location))
+        menu.popup(event.globalPos())
         event.accept()
 
     def mousePressEvent(self, event):
         if self.center and event.button() == Qt.MouseButton.LeftButton:
+            self.freeze_zoom()
             pos = event.position()
             # Keep plain coordinates. The native mouse event expires after this callback.
             self.drag = (pos.x(), pos.y(), *self.pixel(*self.center))
@@ -335,7 +428,7 @@ class RunwayMap(QWidget):
                 self.drag_moved = True
                 self.initial_view = False
                 self.panned.emit()
-            size = 256 * 2**self.zoom
+            size = 256 * 2**self._level
             y = max(0, min(1, (y - dy) / size))
             self.center = (
                 math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y)))),
@@ -345,29 +438,16 @@ class RunwayMap(QWidget):
 
     def mouseReleaseEvent(self, event):
         if self.drag and event.button() == Qt.MouseButton.LeftButton:
-            sx, sy, x, y = self.drag
+            sx, sy = self.drag[:2]
             self.drag = None
             pos = event.position()
             if (
                 not self.drag_moved
                 and abs(pos.x() - sx) + abs(pos.y() - sy) < QApplication.startDragDistance()
             ):
-                nearest = min(
-                    self.targets,
-                    key=lambda key: (self.screen_point(self.targets[key]) - pos).manhattanLength(),
-                    default=None,
-                )
-                if (
-                    nearest
-                    and (self.screen_point(self.targets[nearest]) - pos).manhattanLength() <= 12
-                ):
+                nearest = self.target_at(pos)
+                if nearest is not None:
                     self.targetPicked.emit(nearest)
-                else:
-                    size = 256 * 2**self.zoom
-                    fy = max(0, min(1, (y + pos.y() - self.height() / 2) / size))
-                    lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * fy))))
-                    lon = (x + pos.x() - self.width() / 2) / size * 360 % 360 - 180
-                    self.pointPicked.emit(lat, lon)
             event.accept()
 
     def draw_tracks(self, painter):
@@ -407,7 +487,8 @@ class RunwayMap(QWidget):
                 if not valid or (
                     line
                     and (
-                        stamp - last > GPS_GAP_NS or abs(pt.x() - line[-1].x()) > 128 * 2**self.zoom
+                        stamp - last > GPS_GAP_NS
+                        or abs(pt.x() - line[-1].x()) > 128 * 2**self._level
                     )
                 ):
                     stroke(line, color, width, style)
@@ -447,16 +528,16 @@ class RunwayMap(QWidget):
         p.fillRect(self.rect(), QColor("#eaf1f0"))
         cx, cy = self.pixel(*self.center)
         left, top = round(cx - self.width() / 2), round(cy - self.height() / 2)
-        count = 2**self.zoom
+        count = 2**self._level
         # Magnify the last available basemap level for metre-scale robot manoeuvres.
-        tile_zoom = min(self.zoom, 19)
+        tile_zoom = min(math.floor(self._level), 19)
         tile_count = 2**tile_zoom
-        tile_size = 256 * 2 ** (self.zoom - tile_zoom)
+        tile_size = 256 * 2 ** (self._level - tile_zoom)
         # The bundled NAIP site image is centred on SITE at the level-18 pixel scale.
         # Clip before drawing so metre-scale overzoom never allocates a huge bitmap.
         overview_rect = QRectF()
         if self.layer == "Satellite" and not self.overview.isNull():
-            factor = 2.0 ** (self.zoom - 18)
+            factor = 2.0 ** (self._level - 18)
             overview_rect = QRectF(
                 0, 0, self.overview.width() * factor, self.overview.height() * factor
             )
@@ -472,13 +553,24 @@ class RunwayMap(QWidget):
                 p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 p.drawImage(dst, self.overview, src)
         missing = False
-        for x in range(left // tile_size, (left + self.width()) // tile_size + 1):
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        for x in range(
+            math.floor(left / tile_size), math.floor((left + self.width()) / tile_size) + 1
+        ):
             for y in range(
-                max(0, top // tile_size), min(tile_count, (top + self.height()) // tile_size + 1)
+                max(0, math.floor(top / tile_size)),
+                min(tile_count, math.floor((top + self.height()) / tile_size) + 1),
             ):
                 key = self.layer, tile_zoom, x % tile_count, y
-                tile_rect = QRect(x * tile_size - left, y * tile_size - top, tile_size, tile_size)
-                if self.zoom >= 17 and overview_rect.contains(
+                # Round shared edges once so adjacent fractional tiles meet.
+                x0, y0 = round(x * tile_size), round(y * tile_size)
+                tile_rect = QRect(
+                    x0 - left,
+                    y0 - top,
+                    round((x + 1) * tile_size) - x0,
+                    round((y + 1) * tile_size) - y0,
+                )
+                if self._level >= 17 and overview_rect.contains(
                     QRectF(tile_rect.intersected(self.rect()))
                 ):
                     # This area already has level-18 imagery.
@@ -488,10 +580,7 @@ class RunwayMap(QWidget):
                         self.load(key)
                         continue
                 if key in self.tiles:
-                    p.drawImage(
-                        QRect(x * tile_size - left, y * tile_size - top, tile_size, tile_size),
-                        self.tiles[key],
-                    )
+                    p.drawImage(tile_rect, self.tiles[key])
                 else:
                     missing |= key in self.failed
                     # While overzoomed, keep the visible parent tile until finer detail loads.
@@ -501,13 +590,27 @@ class RunwayMap(QWidget):
                         if parent in self.tiles:
                             part = 256 // scale
                             p.drawImage(
-                                QRect(
-                                    x * tile_size - left, y * tile_size - top, tile_size, tile_size
-                                ),
+                                tile_rect,
                                 self.tiles[parent],
                                 QRect(key[2] % scale * part, y % scale * part, part, part),
                             )
                             break
+                    # Preserve cached detail when zooming out to an uncached level.
+                    if tile_zoom < 19:
+                        for dx in (0, 1):
+                            for dy in (0, 1):
+                                child = (self.layer, tile_zoom + 1, key[2] * 2 + dx, y * 2 + dy)
+                                if child in self.tiles:
+                                    w, h = tile_rect.width(), tile_rect.height()
+                                    p.drawImage(
+                                        QRect(
+                                            tile_rect.x() + dx * (w // 2),
+                                            tile_rect.y() + dy * (h // 2),
+                                            (w + dx) // 2,
+                                            (h + dy) // 2,
+                                        ),
+                                        self.tiles[child],
+                                    )
                     self.load(key)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.draw_tracks(p)
@@ -525,10 +628,20 @@ class RunwayMap(QWidget):
                 p.setPen(QPen(QColor("#09685f"), 2))
                 p.drawEllipse(pt, 10, 10)
             self.map_label(p, pt + QPointF(10, -6), self.target_name(name))
-        p.setPen(QPen(QColor("#252c35"), 2))
-        p.setBrush(Qt.BrushStyle.NoBrush)
         if self.preview_location:
-            p.drawEllipse(self.screen_point(self.preview_location), 9, 9)
+            p.save()
+            p.translate(self.screen_point(self.preview_location))
+            pin = QPainterPath(QPointF(0, 0))
+            pin.cubicTo(-3, -5, -10, -10, -10, -16)
+            pin.arcTo(QRectF(-10, -26, 20, 20), 180, -180)
+            pin.cubicTo(10, -10, 3, -5, 0, 0)
+            p.setBrush(QColor("#00796b"))
+            p.setPen(QPen(Qt.GlobalColor.white, 2))
+            p.drawPath(pin)
+            p.drawLine(-4, -16, 4, -16)
+            p.drawLine(0, -20, 0, -12)
+            p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
         if self.last_known and not self.robot:
             pt = self.screen_point(self.last_known)
             p.setPen(QPen(QColor("#65727c"), 2, Qt.PenStyle.DashLine))
