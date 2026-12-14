@@ -1569,12 +1569,19 @@ def test_lidar_stream_teach_and_loss(window, monkeypatch):
     w.port.setCurrentText("fixture")
     w.connect_radio()
     w.radio.ready = True
+    clock_tick = time.time_ns()
+    monkeypatch.setattr(time, "time_ns", lambda: clock_tick)
+
     def receive(row):
         metadata = "|h1:" + json.dumps([[0]*11, 50, None, 0])
-        status = w.codec.types["FieldStatus"](w.codec.stamp(), "", "", "idle",
+        # Consecutive calls on Windows can return the same wall-clock tick.
+        ns = max(time.time_ns(), w.app_stamp + 1, w.track.connected + 1)
+        stamp = w.codec.types["Time"](*divmod(ns, 10**9))
+        status = w.codec.types["FieldStatus"](stamp, "", "", "idle",
                    "|p1:" + json.dumps(row) + metadata, 88, 0, False, 0, 0)
         w.radio.receive(24, w.codec.encode(status))
         w.tick()
+        assert w.app_stamp == ns
         tool.refresh()
 
     row = ["reporting", False, 60, 20, 2, 10, True, "idle", "", 0]
