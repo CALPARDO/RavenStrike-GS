@@ -158,7 +158,7 @@ jobs:
             fi
           fi
           if [[ -n "${MAC_SIGN_IDENTITY:-}" ]]; then
-            set -- --codesign-identity "$MAC_SIGN_IDENTITY" --osx-bundle-identifier com.calpardo.ravenstrike.gs
+            set -- "$@" --codesign-identity "$MAC_SIGN_IDENTITY" --osx-bundle-identifier com.calpardo.ravenstrike.gs
           fi
           python -m PyInstaller "$@" --noconfirm --windowed --onedir --name RavenStrike-GS \
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
