@@ -2096,3 +2096,116 @@ def test_lynx_power_requires_live_confirmed_standby(window, monkeypatch):
         assert not d.power.controls["charger"][1].isEnabled()
         w.station.send.assert_called_once()
     d.hide()
+
+
+def test_joint_preview_local_only_and_lynx_stop(window, monkeypatch):
+    from collections import deque
+    from unittest.mock import Mock
+
+    from arm_preview import JOINTS
+    w = window
+    w.open_hardware("UR5e")
+    d = w.hardware
+    d.timer.stop()
+    j = d.joints
+    tokens = []
+    transport = SimpleNamespace(connected=True, confirmed_ns=time.time_ns(), setup_replies=deque(),
+                                inspect=lambda token: tokens.append(token) or True)
+    rows = dict.fromkeys(JOINTS, "+10.00° · 23.5 °C")
+    rows.update({"Robot mode": "Running", "UR safety status": "Safeguard stop", "Power / program": "On · stopped"})
+    with monkeypatch.context() as patch:
+        patch.setattr(w, "radio", SimpleNamespace(ready=True, network=True, transport=transport))
+        patch.setattr(w, "station", Mock(session=None))
+        patch.setattr(w, "app_fresh", lambda: True)
+        patch.setattr(w, "app_snapshot", SimpleNamespace(state="idle", estop=1))
+        patch.setattr(w, "event_line", Mock())
+        patch.setattr(w.health_panel, "can_trigger", lambda: True)
+        w.trigger_estop.setEnabled(True)
+        d.refresh()
+        assert not j.enable.isEnabled()
+        transport.setup_replies.append(tokens[-1]+bytes([0, 1])+json.dumps(rows).encode())
+        d.refresh()
+        assert "Active" in d.latch.text() and "Safeguard stop" in d.arm_status.text()
+        assert "#a73030" in d.arm_status.styleSheet()
+        j.enable.click()
+        plus = j.cells[0][-1]
+        assert plus.isEnabled() and not plus.autoRepeat()
+        plus.click()
+        plus.click()
+        j.nudge(1, 1)
+        assert j.view.target == (10.5, 10., 10., 10., 10., 10.)
+        assert not j.view.grab().isNull()
+        j.step.setCurrentIndex(3)
+        for _ in range(6):
+            j.until = 0
+            j.nudge(0, 1)
+        assert j.view.target[0] == 14.5 and "limit" in j.note.text()
+        j.reset.click()
+        assert not j.view.target and j.anchor
+        j.display({**rows, "Base": "+11.00° · 23.5 °C"}, time.monotonic()+3)
+        assert not j.anchor
+        j.enable.click()
+        j.expiry = time.monotonic()-1
+        j.display(rows, time.monotonic()+3)
+        assert not j.anchor
+        j.enable.click()
+        w.radio.ready = False
+        d.refresh()
+        assert not j.anchor and not j.enable.isEnabled()
+        assert not d.estop.isEnabled()
+        d.request_stop()
+        w.station.send.assert_not_called()
+        w.radio.ready = True
+        w.app_snapshot.estop = 0
+        d.refresh()
+        assert "Released" in d.latch.text()
+        d.estop.click()
+        w.station.send.assert_called_once()
+        msg = w.station.send.call_args.args[1]
+        assert msg.operation == "trigger" and msg.app == "lynx-estop"
+        assert "Released" in d.latch.text()
+        d.aux.click()
+        assert d.page == "Lynx"
+        w.station.send.assert_called_once()
+    d.hide()
+
+
+def test_preview_pad_focus_disconnect_hide(window, monkeypatch):
+    from unittest.mock import Mock
+
+    from arm_preview import JOINTS
+    window.open_hardware("UR5e")
+    d = window.hardware
+    d.timer.stop()
+    j = d.joints
+    rows = dict.fromkeys(JOINTS, "+10.00° · 23.5 °C")
+    rows["Power / program"] = "On · stopped"
+    monkeypatch.setattr(d, "isActiveWindow", lambda: True)
+    for end in ("disconnect", "focus", "page"):
+        pad = Mock()
+        pad.name = "Virtual"
+        monkeypatch.setattr("arm_preview.LocalPad", lambda pad=pad: pad)
+        j.until = 0
+        j.select(0)
+        expiry = time.monotonic()+5
+        j.display(rows, expiry)
+        j.enable.click()
+        j.gamepad.click()
+        assert not j.cells[0][-1].isEnabled()
+        for axes in [(0, 0, 1), (0, 0, 0), (0, 1, 0), (0, 1, 0), (0, 0, 0), (0, 0, -1)]:
+            pad.read.return_value = axes
+            j.display(rows, expiry)
+        assert j.selected == 1 and j.view.target[1] == 9.5
+        j.until = 0
+        j.display(rows, expiry)
+        assert j.view.target[1] == 9.5
+        if end == "disconnect":
+            pad.read.side_effect = OSError
+            j.display(rows, expiry)
+        elif end == "focus":
+            QApplication.sendEvent(d, QEvent(QEvent.Type.WindowDeactivate))
+        else:
+            d.select("Overview")
+        assert not j.pad and not j.anchor and not j.view.target
+        pad.close.assert_called_once()
+    d.hide()

@@ -157,7 +157,7 @@ jobs:
           fi
           python -m PyInstaller "$@" --noconfirm --windowed --onedir --name RavenStrike-GS \
             --icon "$icon" --add-data 'assets:assets' --add-data 'BUILD_ID:.' --add-data 'contract:contract' --add-data 'demo:demo' --hidden-import rosbags.typesys.stores.ros2_jazzy \
-            --collect-data certifi --hidden-import _cffi_backend --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
+            --collect-data certifi --collect-binaries sdl2dll --hidden-import _cffi_backend --hidden-import rosbags.serde.primitives --copy-metadata rosbags --copy-metadata rfd_bridge \
             --exclude-module tkinter --exclude-module pytest gs.py
       - name: Remove Linux library debug symbols
         if: runner.os == 'Linux'

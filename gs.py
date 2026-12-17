@@ -955,9 +955,13 @@ class Window(QMainWindow):
             self.event_line(f"Recording · {self.journal.record_path.name}")
         self.tick()
 
+    def can_request_estop(self):
+        return bool(not self.simulation and self.radio and self.radio.ready and self.station
+                    and self.app_fresh() and self.app_snapshot
+                    and self.app_snapshot.state not in SIM_ACTIVE and self.health_panel.can_trigger())
+
     def platform_estop(self):
-        if (not self.simulation and self.radio and self.radio.ready and self.app_fresh()
-                and self.app_snapshot.state not in SIM_ACTIVE and self.health_panel.can_trigger()):
+        if self.can_request_estop():
             msg = self.codec.types["AppCommand"](self.codec.stamp(), uuid4().hex, "trigger", "lynx-estop", "", False)
             self.station.send(21, msg, "Trigger Lynx base E-stop")
             self.event_line("Lynx E-stop requested · awaiting hardware input")
@@ -1971,8 +1975,7 @@ class Window(QMainWindow):
         self.add_target.setVisible(bool(st and st.operating and not closed))
         self.stops.setVisible(self.radio is not None and not self.simulation)
         can_stop = bool(ready and not self.simulation and st.can_halt)
-        can_estop = bool(ready and not self.simulation and snap and snap.state not in SIM_ACTIVE
-                         and self.health_panel.can_trigger())
+        can_estop = self.can_request_estop()
         self.stops.setEnabled(can_stop or can_estop)
         self.stops.setText("Stop controls" if can_estop and not can_stop else "Stop mission")
         self.stops.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup if can_estop and not can_stop

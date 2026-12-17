@@ -57,7 +57,13 @@ Over Tailscale, the selected page can also request Jetson resources, network int
 
 On **Lynx**, use **Turn on** or **Turn off** to request AUX power or charger enable over Tailscale. Park the robot, engage E-stop and keep the Jetson in idle standby. Each change needs confirmation and a matching controller report. Check the physical state if a reply is missing. AUX can supply the UR controller with E-stop engaged. Shut down connected equipment before cutting power. The charger plug and charger enable report separate states.
 
-Detailed readings load on tab entry. **Refresh** requests another sample when available. The network page polls every ten seconds, Jetson and UR5e every five seconds. Radio uses the existing field reports.
+**Request Lynx E-stop** sends the existing base stop request. It cannot reset the stop or confirm that the arm stopped. Use the physical stop in an emergency.
+
+On **UR5e**, select **Start preview** to compare the measured pose with a local trial pose. Each click steps one joint by 0.5° by default. Choose 0.1°, 0.25°, 0.5° or 1° and stay within 5° of each starting angle. Drag the diagram to rotate the view. The estimate uses nominal flange geometry and has no collision or clearance model. **Clear** discards the trial pose. A change in measured pose, expired feedback or leaving the page ends the preview.
+
+**Use gamepad** reads one compatible controller attached to the GS computer. LT and RT select a joint. Flick the left stick sideways once per step, returning all three controls to neutral between actions. Losing focus or disconnecting the gamepad ends the preview. Neither preview input sends motion to the base or arm.
+
+Detailed readings load on tab entry. **Refresh** requests another sample when available. The network page polls every ten seconds, Jetson every five seconds and UR5e every 2.25 seconds. Radio uses the existing field reports.
 
 ## Radio maintenance
 

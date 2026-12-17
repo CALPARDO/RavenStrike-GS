@@ -4,7 +4,7 @@ import time
 from collections import deque
 from uuid import uuid4
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, QUrl
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QImageReader, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from arm_preview import JointPreview
 from setup_feed import POLL, Feed
 
 PAGES = {
@@ -41,7 +42,7 @@ PAGES = {
     "LiDAR": ("", ()),
     "Camera": ("A snapshot reads one existing RGB frame. Use the camera test to verify synchronized depth.",
                ("Camera", "Perception")),
-    "UR5e": ("Check Lynx AUX separately from arm power. Controller feedback is read-only. No automatic power changes.",
+    "UR5e": ("Joint controls simulate movement locally. The Lynx E-stop request affects real hardware.",
              ("Power I/O", "E-stop")),
     "Collector": ("Cleaning availability comes from the action server. The interface check never sends a goal.",
                   ("Cleaning", "Mission FSM", "Perception")),
@@ -82,7 +83,7 @@ def tone(widget, level):
 
 def reading_level(key, value):
     if key == "UR safety status":
-        return 1 if value == "Normal" else 2
+        return 1 if value == "Normal" else 2 if value == "Reduced" else 3
     state = value.split(" · ")[0]
     if state in ("active", "up", "On", "Normal", "1 publisher", "Reporting", "Tunnel"):
         return 1
@@ -321,6 +322,21 @@ class HardwareSetup(QDialog):
         self.title = label("", "heading")
         self.hint = label("", "muted")
         self.power = PowerPanel(self)
+        self.safety = QFrame()
+        self.safety.setObjectName("card")
+        controls = QHBoxLayout(self.safety)
+        self.latch = label()
+        controls.addWidget(self.latch, 1)
+        self.aux = button("Lynx power…", lambda: self.select("Lynx"))
+        controls.addWidget(self.aux)
+        self.estop = button("Request Lynx E-stop", self.request_stop)
+        self.estop.setObjectName("stopSimulation")
+        self.estop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.estop.setToolTip("Request a base stop over the current link. Use the physical stop in an emergency.")
+        controls.addWidget(self.estop)
+        self.joints = JointPreview()
+        self.arm_status = label()
+        self.arm_status.setObjectName("field")
         self.base = Readings()
         self.details = Readings()
         self.subtitle = label("", "section")
@@ -328,7 +344,8 @@ class HardwareSetup(QDialog):
         self.image = label()
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.caption = label("", "muted")
-        for widget in (self.title, self.hint, self.power, self.base, self.subtitle, self.details,
+        for widget in (self.title, self.safety, self.hint, self.arm_status, self.joints,
+                       self.power, self.base, self.subtitle, self.details,
                        self.leds, self.image, self.caption):
             layout.addWidget(widget)
         layout.addStretch()
@@ -367,6 +384,10 @@ class HardwareSetup(QDialog):
         self.scroll.verticalScrollBar().setValue(0)
         self.title.setText(self.page)
         self.power.setVisible(self.page == "Lynx")
+        self.safety.setVisible(self.page in ("Lynx", "UR5e"))
+        self.aux.setVisible(self.page == "UR5e")
+        self.joints.setVisible(self.page == "UR5e")
+        self.arm_status.setVisible(self.page == "UR5e")
         if not self.power.request:
             self.power.result = ""
         self.reload_button.setVisible(self.page in POLL and POLL[self.page][1] > 1.)
@@ -384,6 +405,11 @@ class HardwareSetup(QDialog):
         super().showEvent(event)
         self.refresh()
         self.timer.start(100)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.WindowDeactivate and hasattr(self, "joints") and self.joints.pad:
+            self.joints.stop("Preview closed · window focus changed.")
+        return super().event(event)
 
     def hideEvent(self, event):
         self.timer.stop()
@@ -407,6 +433,11 @@ class HardwareSetup(QDialog):
         item.parent().setExpanded(True)
         tests.tree.setCurrentItem(item)
         tests.tree.scrollToItem(item)
+
+    def request_stop(self):
+        if self.owner.can_request_estop():
+            self.joints.stop()
+            self.owner.trigger_estop.trigger()
 
     def open_links(self):
         if not QDesktopServices.openUrl(QUrl("http://100.64.0.13:8080/")):
@@ -432,6 +463,7 @@ class HardwareSetup(QDialog):
         self.copied.start(1200)
 
     def reset(self, transport):
+        self.joints.display({}, 0.)
         self.feed = Feed(transport, self.page)
         self.drift.clear()
         self.fixes.clear()
@@ -534,6 +566,23 @@ class HardwareSetup(QDialog):
         if self.page in self.embedded:
             return
         self.feed.update(time.monotonic())
+        if self.page in ("Lynx", "UR5e"):
+            stop = getattr(w.app_snapshot, "estop", -1) if active else -1
+            self.latch.setText("Lynx E-stop · " + {1: "Active", 0: "Released"}.get(stop, "Unconfirmed"))
+            tone(self.latch, {1: 3, 0: 1}.get(stop, 2))
+            self.estop.setEnabled(w.can_request_estop() and w.trigger_estop.isEnabled())
+        if self.page == "UR5e":
+            data = self.feed.rows
+            self.joints.display(data, self.feed.received + 3.5 if transport and not self.feed.message else 0.)
+            if self.feed.message or time.monotonic() - self.feed.received >= 3.5:
+                data = {}
+            status = data.get("UR safety status", "Unknown")
+            power, _, program = data.get("Power / program", "unknown").partition(" · ")
+            mode = data.get("Robot mode", "Unknown")
+            line = f"{status}   ·   Power {power}   ·   Program {program or 'unknown'}   ·   Mode {mode}"
+            age = int(time.monotonic() - self.feed.received)
+            self.arm_status.setText(f"{line}   ·   {age} s ago" if data else "Waiting for controller feedback")
+            tone(self.arm_status, reading_level("UR safety status", status) if status != "Unknown" else 2)
         base = self.reports() if active else [("Field telemetry", self.origin.text())]
         levels = {name: cell.data(Qt.ItemDataRole.UserRole) for name, cell in w.health_panel.rows.items()}
         levels["Link"] = levels.get("Radio")

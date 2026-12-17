@@ -5,7 +5,7 @@ import secrets
 import time
 
 # Minimum polling intervals. Snapshot is always a single explicit request.
-POLL = {"Lynx": (b"B", 2.), "Jetson": (b"J", 5.), "UR5e": (b"U", 5.), "Lighting": (b"L", .2),
+POLL = {"Lynx": (b"B", 2.), "Jetson": (b"J", 5.), "UR5e": (b"U", 2.25), "Lighting": (b"L", .2),
         "IMU & odometry": (b"I", .4), "Gamepad": (b"P", .2), "GNSS": (b"G", 1.),
         "Camera": (b"C", 2.), "Network": (b"N", 10.)}
 

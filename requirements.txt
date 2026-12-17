@@ -7,3 +7,5 @@ tzdata; sys_platform == "win32"
 PyNaCl==1.6.2; sys_platform != "darwin"
 paramiko==4.0.0
 pyte==0.8.2
+PySDL2==0.9.17
+pysdl2-dll==2.32.10
