@@ -2258,7 +2258,15 @@ if __name__ == "__main__":
     if "--self-test" in sys.argv:
 
         def check_package():
+            from sdl2 import get_dll_file
+
             from update_channels import catalog, update_context
+
+            # The gamepad library must come from the app, even on hosts with SDL installed.
+            if getattr(sys, "frozen", False) and not Path(get_dll_file()).resolve().is_relative_to(
+                Path(sys._MEIPASS).resolve()
+            ):
+                raise RuntimeError("Gamepad library loaded from outside the app")
 
             # Exercise the CA bundle in every packaged build, even offline.
             if not update_context().get_ca_certs():

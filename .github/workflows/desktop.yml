@@ -142,7 +142,12 @@ jobs:
             python -c 'import sys, appearance; sys.exit(not appearance.macos_icon().save(sys.argv[1]))' "$icon"
           fi
           set --
-          if [[ "$RUNNER_OS" != macOS ]]; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # The wheel ships an extensionless framework binary, skipped by --collect-binaries.
+            sdl_dir=$(python -c 'import sdl2dll; print(sdl2dll.get_dllpath())')
+            framework=SDL2.framework/Versions/A
+            set -- --add-binary "$sdl_dir/$framework/SDL2:sdl2dll/dll/$framework"
+          else
             helper=dist/install-update
             if [[ "$RUNNER_OS" == Windows ]]; then helper+=.exe; fi
             # PyNaCl loads the CFFI extension dynamically from its native module.
